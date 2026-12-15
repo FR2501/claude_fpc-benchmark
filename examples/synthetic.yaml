@@ -1,0 +1,19 @@
+# Runs without any downloads or LibPressio:
+#   fpcbench run examples/synthetic.yaml --db results.sqlite
+name: synthetic-smoke
+datasets:
+  - {name: smooth3d, synthetic: smooth, shape: [64, 64, 64], seed: 1}
+  - {name: step2d, synthetic: step, shape: [256, 256], seed: 2}
+error_bounds:
+  - {mode: rel, value: [1.0e-2, 1.0e-3, 1.0e-4]}
+repeats: 1
+timing_iterations: 3
+compressors:
+  - preset: pqe/lorenzo-linear-huffman-zstd
+  - preset: pqe/lorenzo-linear-zstd
+  - preset: pqe/lorenzo-linear-huffman-zstd
+    override: {predictor.order: 2}
+  # Needs the LibPressio Python bindings (Spack):
+  # - pressio: {compressor_id: sz3}
+  # - pressio: {compressor_id: zfp}
+environment: {threads: 1}

@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fpcbench"
+version = "0.1.0"
+description = "Reproducible benchmark framework for lossy floating-point compressors (PQE stages + LibPressio)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "pydantic>=2.5",
+    "pyyaml>=6",
+    "zstandard>=0.22",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+# LibPressio's Python bindings are not on PyPI. Install them through Spack
+# (libpressio +python) and `pip install -e .` into that environment's Python.
+
+[project.scripts]
+fpcbench = "fpcbench.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+fpcbench = ["provenance/schema.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
