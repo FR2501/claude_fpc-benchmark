@@ -105,4 +105,7 @@ def make_compressor(spec: Mapping[str, Any], **kwargs: Any) -> Compressor:
     from fpcbench.pqe.pipeline import PQEPipeline
 
     cfg = pqe_config_from_spec(spec)
-    return PQEPipeline(cfg, name=spec.get("name", spec.get("preset")), **kwargs)
+    name = spec.get("name") or spec.get("preset")
+    if name and spec.get("override") and "name" not in spec:
+        name += "[" + ",".join(f"{k}={v}" for k, v in sorted(spec["override"].items())) + "]"
+    return PQEPipeline(cfg, name=name, **kwargs)
