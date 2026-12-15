@@ -10,6 +10,8 @@
 #   SPACK_ENV_NAME   Spack environment name       (default: fpcbench)
 #   ROBERTU94_REPO   clone of robertu94 packages  (default: ~/robertu94_packages)
 #   JOBS             parallel build jobs          (default: nproc)
+#   SPACK_SYSTEM_TOOLS  1: reuse system build tools via `spack external find`
+#                       0: let Spack build everything (default: 1)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -68,6 +70,17 @@ spack repo list
 step "Spack environment '$SPACK_ENV_NAME'"
 if ! spack env list | grep -qw "$SPACK_ENV_NAME"; then
   spack env create "$SPACK_ENV_NAME" "$HERE/spack/spack.yaml"
+fi
+# Reuse the system's build tools instead of compiling them. Saves time, and
+# avoids old tool versions that no longer compile against new system headers
+# (e.g. tar@1.35 on rolling distributions). tar is made non-buildable so
+# Spack never falls back to building it. Externals are written into the
+# environment's spack.yaml and recorded in spack.lock.
+if [ "${SPACK_SYSTEM_TOOLS:-1}" = 1 ]; then
+  spack -e "$SPACK_ENV_NAME" external find --not-buildable tar
+  spack -e "$SPACK_ENV_NAME" external find \
+    cmake gmake autoconf automake libtool m4 pkgconf perl gawk sed grep \
+    gzip xz bzip2 zstd diffutils findutils git curl
 fi
 spack -e "$SPACK_ENV_NAME" concretize -f
 spack -e "$SPACK_ENV_NAME" install -j "$JOBS" --fail-fast

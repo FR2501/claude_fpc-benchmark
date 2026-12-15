@@ -79,13 +79,24 @@ automatically.
    spack info libpressio                # versions and variants
    ```
 
-3. **Create the environment** from [`spack/spack.yaml`](spack/spack.yaml) and build it.
+3. **Create the environment** from [`spack/spack.yaml`](spack/spack.yaml), tell
+   it to reuse your system's build tools, and build it.
 
    ```bash
    spack env create fpcbench spack/spack.yaml
+   spack -e fpcbench external find --not-buildable tar
+   spack -e fpcbench external find cmake gmake autoconf automake libtool m4 pkgconf \
+       perl gawk sed grep gzip xz bzip2 zstd diffutils findutils git curl
    spack -e fpcbench concretize -f      # resolve versions; writes spack.lock
    spack -e fpcbench install -j $(nproc)
    ```
+
+   The `external find` lines are optional but recommended. Without them,
+   Spack compiles its own copies of tar, cmake, perl and so on. That is
+   slower, and on rolling distributions such as Arch or Manjaro some old tool
+   versions no longer compile (see Troubleshooting). Build tools do not end up
+   in the compressors' code. Externals are recorded in `spack.yaml` and
+   `spack.lock` like everything else.
 
    Each compressor is a variant of `libpressio`, all off by default. The file
    enables `+python +json +openmp +sz +sz3 +qoz +zfp +mgard +szx +fpzip
@@ -146,6 +157,29 @@ elsewhere.
   under it. The `concretizer:unify` hint in the message does not help here.
   A `centos7` tag on `clingo-bootstrap` in the same log is only Spack's
   prebuilt solver, not your system.
+- A build tool fails to compile, for example `tar@1.35` with errors in
+  `xattrs.c` about conflicting declarations from `/usr/include/sys/acl.h`:
+  Spack builds tar with your system compiler, and its configure step picks up
+  your system's (newer) ACL headers, which old tar sources do not match. You
+  do not need Spack's tar at all. Use the system one:
+
+  ```bash
+  spack -e fpcbench external find --not-buildable tar
+  spack -e fpcbench concretize -f && spack -e fpcbench install
+  ```
+
+  The same works for any other build tool that fails (cmake, perl, m4, ...):
+  `spack -e fpcbench external find <name>`. If `external find` does not detect
+  a tool, add it by hand to the environment's `spack.yaml`:
+
+  ```yaml
+  packages:
+    tar:
+      buildable: false
+      externals:
+      - spec: tar@1.35
+        prefix: /usr
+  ```
 
 - `spack info libpressio` shows version 0.99.x only: the robertu94 repository
   is not registered. Check `spack repo list`.
