@@ -157,17 +157,20 @@ def _pip_freeze() -> str | None:
         return None
 
 
-def _spack_lock() -> str | None:
-    env = os.environ.get("SPACK_ENV")
-    if env and (Path(env) / "spack.lock").is_file():
-        return sha256_file(Path(env) / "spack.lock")
+def _spack_lock_path() -> Path | None:
+    """spack.lock of the active Spack environment, or of the one named in
+    ``FPCBENCH_SPACK_ENV`` (set by scripts/setup-spack-env.sh in the venv)."""
+    for var in ("SPACK_ENV", "FPCBENCH_SPACK_ENV"):
+        env = os.environ.get(var)
+        if env and (Path(env) / "spack.lock").is_file():
+            return Path(env) / "spack.lock"
     return None
 
 
 #: Environment variables that can change results or timings; recorded if set.
 RELEVANT_ENV_VARS = (
     "OMP_NUM_THREADS", "OMP_PROC_BIND", "OMP_PLACES", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-    "NUMBA_NUM_THREADS", "CUDA_VISIBLE_DEVICES", "SPACK_ENV", "LD_LIBRARY_PATH",
+    "NUMBA_NUM_THREADS", "CUDA_VISIBLE_DEVICES", "SPACK_ENV", "FPCBENCH_SPACK_ENV", "LD_LIBRARY_PATH",
 )
 
 
@@ -185,6 +188,11 @@ def capture_environment(*, pip_freeze: bool = True, extra: dict[str, Any] | None
         details["affinity"] = sorted(os.sched_getaffinity(0))
     except AttributeError:  # pragma: no cover - non-Linux
         pass
+    lock = _spack_lock_path()
+    if lock is not None:
+        # The full lock pins every compiler and library; stored once per environment row.
+        details["spack_lock_path"] = str(lock)
+        details["spack_lock"] = lock.read_text()
     if extra:
         details.update(extra)
     return Environment(
@@ -199,7 +207,7 @@ def capture_environment(*, pip_freeze: bool = True, extra: dict[str, Any] | None
         python_version=sys.version,
         numpy_version=np.__version__,
         pip_freeze=_pip_freeze() if pip_freeze else None,
-        spack_lock_sha256=_spack_lock(),
+        spack_lock_sha256=sha256_file(lock) if lock is not None else None,
         details=details,
     )
 

@@ -21,11 +21,120 @@ pip install -e '.[dev]'
 pytest
 ```
 
-LibPressio's Python bindings are **optional** and not on PyPI. Build them with
-Spack (e.g. `libpressio@1.0.6 +python +sz3 +zfp` from
-[robertu94/spack_packages](https://github.com/robertu94/spack_packages)) and
-`pip install -e .` into that environment's Python. Without them, everything
-except `pressio:` compressors works, and their tests are skipped.
+LibPressio's Python bindings are **optional** and not on PyPI. Without them,
+everything except `pressio:` compressors works, and their tests are skipped.
+To get them, follow the next section.
+
+## Installing LibPressio with Spack
+
+[Spack](https://spack.io) builds LibPressio, its compressors and the Python
+bindings from source, with one compiler and one set of library versions. The
+newest LibPressio (1.0.6) and the most compressor plugins are in the author's
+package repository,
+[robertu94/spack_packages](https://github.com/robertu94/spack_packages); Spack's
+builtin recipe is older.
+
+**One command:** `scripts/setup-spack-env.sh` does every step below and is safe
+to re-run. Expect the first build to take a while (an hour or more with MGARD
+on a laptop), since everything is compiled.
+
+```bash
+scripts/setup-spack-env.sh              # Spack in ~/spack, venv in ./.venv
+source .venv/bin/activate
+pytest tests/test_pressio.py            # now runs instead of skipping
+```
+
+### Step by step
+
+Prerequisites: a C/C++ compiler (GCC or Clang), `git`, `make`, `patch`,
+`python3`, `curl`. On Debian/Ubuntu: `apt install build-essential git python3 curl patch`.
+
+1. **Get Spack** (1.x). Spack fetches its builtin packages on first use.
+
+   ```bash
+   git clone -c feature.manyFiles=true --depth=2 --branch=v1.2.2 \
+       https://github.com/spack/spack.git ~/spack
+   . ~/spack/share/spack/setup-env.sh   # add to ~/.bashrc to keep it
+   spack compiler find
+   ```
+
+2. **Add the LibPressio package repository.** It uses the Spack 1.x repo
+   layout, so add the `spack_repo/robertu94` folder, not the clone root.
+
+   ```bash
+   git clone --depth=1 https://github.com/robertu94/spack_packages ~/robertu94_packages
+   spack repo add ~/robertu94_packages/spack_repo/robertu94
+   spack repo list                      # shows robertu94 next to builtin
+   spack info libpressio                # versions and variants
+   ```
+
+3. **Create the environment** from [`spack/spack.yaml`](spack/spack.yaml) and build it.
+
+   ```bash
+   spack env create fpcbench spack/spack.yaml
+   spack -e fpcbench concretize -f      # resolve versions; writes spack.lock
+   spack -e fpcbench install -j $(nproc)
+   ```
+
+   Each compressor is a variant of `libpressio`, all off by default. The file
+   enables `+python +json +openmp +sz +sz3 +qoz +zfp +mgard +szx +fpzip
+   +bitgrooming +digitrounding`. Remove a variant if it fails to build on your
+   system, or add more from `spack info libpressio` (for example `+cusz` with
+   `+cuda`, `+ndzip`, `+hdf5`, `+netcdf`). Two known conflicts: `+mgardx` with
+   `+szauto`, and CUDA builds of a compressor require `+cuda` on libpressio.
+   SPERR and TTHRESH are separate packages (`libpressio-sperr`,
+   `libpressio-tthresh`), commented out in the file. How the Python bindings
+   load them still needs to be checked.
+
+4. **Check the bindings** with the environment's own Python.
+
+   ```bash
+   VIEW=$(spack location -e fpcbench)/.spack-env/view
+   $VIEW/bin/python -c "import libpressio; print(libpressio.supported_compressors())"
+   ```
+
+5. **Install fpcbench in a virtualenv** on top of Spack's Python, so it sees
+   Spack's numpy and libpressio but keeps pip packages out of the Spack tree.
+
+   ```bash
+   $VIEW/bin/python -m venv --system-site-packages .venv
+   echo "export FPCBENCH_SPACK_ENV=$(spack location -e fpcbench)" >> .venv/bin/activate
+   source .venv/bin/activate
+   pip install -e '.[dev]'
+   python -c "import numpy; print(numpy.__file__)"   # must point into the Spack view
+   ```
+
+   Do not let pip replace numpy: libpressio's extension was compiled against
+   Spack's numpy. If numpy's path above is inside `.venv`, run
+   `pip uninstall numpy`.
+
+   Alternative without a venv: `spack env activate fpcbench` and
+   `pip install --user -e .`. The venv keeps things separate and is easier to
+   delete.
+
+### What gets recorded
+
+The `spack.lock` next to the environment (`spack location -e fpcbench`) pins
+every package version, variant, compiler and build hash. The runner looks for
+it through `SPACK_ENV` (set by `spack env activate`) or `FPCBENCH_SPACK_ENV`
+(set by the venv's activate script, above). It stores the lock's SHA-256 in
+`environment.spack_lock_sha256` and the full text in `environment.details`.
+Each compressor's `pressio:version*` keys, compile config, and the SHA-256 of
+each loaded LibPressio shared library go in the `build` table. To share an
+exact setup, copy `spack.lock` and run `spack env create fpcbench spack.lock`
+elsewhere.
+
+### Troubleshooting
+
+- `spack info libpressio` shows version 0.99.x only: the robertu94 repository
+  is not registered. Check `spack repo list`.
+- `ImportError: libpressio` in the venv: the venv was created from a different
+  Python. Recreate it from `$VIEW/bin/python`.
+- A compressor variant fails to build: drop it from `spack/spack.yaml`, then
+  run `spack -e fpcbench concretize -f` and `spack -e fpcbench install` again.
+  Report persistent failures upstream at robertu94/libpressio.
+- Clusters: run `spack compiler find` after `module load` for the compiler you
+  want, and consider `spack external find` to reuse system MPI and CUDA.
 
 ## Quick start
 
