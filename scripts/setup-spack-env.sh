@@ -22,6 +22,22 @@ JOBS="${JOBS:-$(nproc)}"
 
 step() { printf '\n==> %s\n' "$*"; }
 
+step "Prerequisites"
+# zfp's Spack recipe always requires a Fortran compiler (even without its
+# Fortran bindings), so concretization fails without one.
+missing=()
+for tool in git make patch curl python3 cc c++ gfortran; do
+  command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if [ ${#missing[@]} -gt 0 ]; then
+  echo "Missing: ${missing[*]}" >&2
+  echo "Install them with your package manager, for example:" >&2
+  echo "  Arch/Manjaro:  sudo pacman -S --needed base-devel git curl python gcc-fortran" >&2
+  echo "  Debian/Ubuntu: sudo apt install build-essential git curl python3 patch gfortran" >&2
+  echo "  Fedora/RHEL:   sudo dnf install gcc gcc-c++ make patch git curl python3 gcc-gfortran" >&2
+  exit 1
+fi
+
 step "Spack $SPACK_VERSION in $SPACK_ROOT"
 if [ ! -d "$SPACK_ROOT" ]; then
   git clone -c feature.manyFiles=true --depth=2 --branch="$SPACK_VERSION" \
@@ -34,6 +50,11 @@ spack --version
 step "Compilers"
 spack compiler find >/dev/null
 spack compiler list
+# Spack 1.x registers gcc as a package; check that it saw gfortran too.
+if ! spack config get packages | grep -q "fortran:"; then
+  echo "Spack found no Fortran compiler. Install gfortran (see above), then re-run." >&2
+  exit 1
+fi
 
 step "robertu94 package repository in $ROBERTU94_REPO"
 if [ ! -d "$ROBERTU94_REPO" ]; then

@@ -46,8 +46,19 @@ pytest tests/test_pressio.py            # now runs instead of skipping
 
 ### Step by step
 
-Prerequisites: a C/C++ compiler (GCC or Clang), `git`, `make`, `patch`,
-`python3`, `curl`. On Debian/Ubuntu: `apt install build-essential git python3 curl patch`.
+Prerequisites: C, C++ **and Fortran** compilers, `git`, `make`, `patch`,
+`python3` and `curl`. Fortran is needed because Spack's `zfp` recipe always
+requires a Fortran compiler, even when ZFP's Fortran bindings are off.
+
+| Distribution | Command |
+|---|---|
+| Arch, Manjaro | `sudo pacman -S --needed base-devel git curl python gcc-fortran` |
+| Debian, Ubuntu | `sudo apt install build-essential git curl python3 patch gfortran` |
+| Fedora, RHEL, Rocky | `sudo dnf install gcc gcc-c++ make patch git curl python3 gcc-gfortran` |
+
+Install gfortran from the same GCC version as your C compiler (`gcc --version`
+and `gfortran --version` should match). Distribution packages do this
+automatically.
 
 1. **Get Spack** (1.x). Spack fetches its builtin packages on first use.
 
@@ -125,6 +136,16 @@ exact setup, copy `spack.lock` and run `spack env create fpcbench spack.lock`
 elsewhere.
 
 ### Troubleshooting
+
+- `Only external, or concrete, compilers are allowed for the fortran language`:
+  Spack found no Fortran compiler, and `zfp` needs one. Install gfortran (see
+  the table above: `gcc-fortran` on Arch/Manjaro, `gfortran` on Debian/Ubuntu,
+  `gcc-gfortran` on Fedora/RHEL), run `spack compiler find`, then
+  `spack -e fpcbench concretize -f` again. `spack compiler list` should list
+  your gcc, and `spack config get packages` should show a `fortran:` entry
+  under it. The `concretizer:unify` hint in the message does not help here.
+  A `centos7` tag on `clingo-bootstrap` in the same log is only Spack's
+  prebuilt solver, not your system.
 
 - `spack info libpressio` shows version 0.99.x only: the robertu94 repository
   is not registered. Check `spack repo list`.

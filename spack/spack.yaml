@@ -1,6 +1,7 @@
 # Spack environment for fpcbench: LibPressio with Python bindings and the
 # compressors the benchmark uses. Needs Spack >= 1.0 and the robertu94 package
-# repository (see README, "Installing LibPressio with Spack").
+# repository (see README, "Installing LibPressio with Spack"). Needs a
+# Fortran compiler too: Spack's zfp recipe always requires one.
 #
 #   spack env create fpcbench spack/spack.yaml
 #   spack -e fpcbench concretize -f
