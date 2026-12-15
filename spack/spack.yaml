@@ -1,0 +1,26 @@
+# Spack environment for fpcbench: LibPressio with Python bindings and the
+# compressors the benchmark uses. Needs Spack >= 1.0 and the robertu94 package
+# repository (see README, "Installing LibPressio with Spack").
+#
+#   spack env create fpcbench spack/spack.yaml
+#   spack -e fpcbench concretize -f
+#   spack -e fpcbench install
+#
+# Commit the spack.lock that concretization writes next to the environment if
+# you want others to rebuild exactly the same versions.
+spack:
+  specs:
+    - python
+    # libpressio variants: run `spack info libpressio` for the full list.
+    #   sz      SZ2 (legacy baseline)      sz3   SZ3 family
+    #   qoz     QoZ                        zfp   ZFP
+    #   mgard   MGARD                      szx   SZx
+    #   fpzip   FPZIP                      bitgrooming / digitrounding
+    #   json    JSON config support        openmp  OpenMP plugins
+    - libpressio@1.0.6 +python +json +openmp +sz +sz3 +qoz +zfp +mgard +szx +fpzip +bitgrooming +digitrounding
+    # SPERR and TTHRESH are separate plugin packages:
+    # - libpressio-sperr
+    # - libpressio-tthresh
+  concretizer:
+    unify: true
+  view: true

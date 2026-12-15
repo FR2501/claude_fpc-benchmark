@@ -136,3 +136,12 @@ def test_raw_file_input(tmp_path, git_repo):
     src = store.query("SELECT * FROM source_file")
     assert len(src) == 1 and src[0]["dataset"] == "demo"
     assert store.query("SELECT source_sha256 FROM field")[0][0] == src[0]["sha256"]
+
+
+def test_spack_lock_recorded(tmp_path, monkeypatch):
+    (tmp_path / "spack.lock").write_text('{"_meta": {"lockfile-version": 6}}')
+    monkeypatch.delenv("SPACK_ENV", raising=False)
+    monkeypatch.setenv("FPCBENCH_SPACK_ENV", str(tmp_path))
+    env = capture_environment(pip_freeze=False)
+    assert env.spack_lock_sha256 is not None
+    assert "lockfile-version" in env.details["spack_lock"]
