@@ -3,7 +3,14 @@ import os
 import pytest
 
 from fpcbench.cli import main as cli_main
-from fpcbench.parallel import Execution, parse_jobs, patched_environ, physical_core_cpus, worker_env
+from fpcbench.parallel import (
+    Execution,
+    parse_jobs,
+    parse_mem,
+    patched_environ,
+    physical_core_cpus,
+    worker_env,
+)
 from fpcbench.provenance import ProvenanceStore
 from fpcbench.runner import Experiment, run_experiment
 
@@ -39,7 +46,7 @@ def _results(store, eid):
         metrics = {
             m["name"]: (m["value"], m["value_json"])
             for m in store.query("SELECT name, value, value_json FROM metric WHERE run_id=?", (r["run_id"],))
-            if not m["name"].startswith("exec:")
+            if not m["name"].startswith(("exec:", "mem:"))
         }
         out[k] = (r["status"], r["eb_abs"], r["compressed_bytes"], r["compressed_sha256"], r["output_sha256"],
                   metrics)
@@ -73,7 +80,8 @@ def test_execution_is_labelled_per_run(tmp_path, git_repo):
     def labels(store):
         return {(r["name"], r["value"]) for r in store.query("SELECT name, value FROM metric WHERE name LIKE 'exec:%'")}
 
-    assert labels(s) == {("exec:workers", 1), ("exec:threads_per_worker", 0), ("exec:cpu", -1)}
+    assert labels(s) == {("exec:workers", 1), ("exec:threads_per_worker", 0), ("exec:cpu", -1),
+                         ("exec:concurrent", 1)}
     lp = labels(p)
     assert ("exec:workers", 2) in lp and ("exec:threads_per_worker", 1) in lp
     cpus = {v for k, v in lp if k == "exec:cpu"}
@@ -131,3 +139,64 @@ def test_cli_jobs_flag(tmp_path, git_repo, monkeypatch):
     with ProvenanceStore(tmp_path / "cli.sqlite") as s:
         assert {r[0] for r in s.query("SELECT value FROM metric WHERE name='exec:workers'")} == {2}
         assert {r[0] for r in s.query("SELECT status FROM run")} == {"ok"}
+
+
+def test_progress_total_is_fixed_and_counts_skipped_runs(tmp_path, git_repo):
+    import re
+
+    store = ProvenanceStore(tmp_path / "g.sqlite")
+    lines = []
+    eid = run_experiment(Experiment.from_yaml(EXP), store, repo=git_repo, pip_freeze=False,
+                         execution=Execution(workers=2), cache="off", log=lines.append)
+    counters = [tuple(map(int, m.groups())) for m in (re.match(r"\[(\d+)/(\d+)\]", ln) for ln in lines) if m]
+    total = 2 * 2 * 3 * 2
+    assert {t for _, t in counters} == {total}
+    assert [d for d, _ in counters] == list(range(1, total + 1))
+    assert lines[-1].startswith(f"{total} runs: {total} computed")
+    # resume: everything is already done, nothing is logged per run
+    lines.clear()
+    run_experiment(Experiment.from_yaml(EXP), store, repo=git_repo, pip_freeze=False, resume=eid,
+                   execution=Execution(workers=2), cache="off", log=lines.append)
+    assert lines[-1] == f"{total} runs: {total} already done"
+
+
+def test_memory_budget_limits_concurrency(tmp_path, git_repo):
+    """A budget that fits one run at a time serialises the runs; results are unchanged."""
+    s, es = _run(tmp_path / "s.sqlite", git_repo)
+    p, ep = _run(tmp_path / "m.sqlite", git_repo, Execution(workers=3, mem_limit="70M"))
+    assert _results(s, es) == _results(p, ep)
+    conc = {r[0] for r in p.query("SELECT value FROM metric WHERE name='exec:concurrent'")}
+    assert conc == {1}
+    peaks = [r[0] for r in p.query("SELECT value FROM metric WHERE name='mem:peak_rss_bytes'")]
+    assert peaks and all(v >= 0 for v in peaks)
+
+
+def test_run_over_its_memory_cap_fails_cleanly(tmp_path, git_repo):
+    """A run that needs more than the budget gets a MemoryError in its worker,
+    is retried once, then recorded as an error; the experiment continues."""
+    text = EXP.replace("shape: [12, 12, 12]", "shape: [128, 256, 256]").replace(
+        "targets:\n  - {value: 40, strategy: search, max_probes: 8}\n", "").replace("repeats: 2", "repeats: 1")
+    store, eid = _run(tmp_path / "o.sqlite", git_repo, Execution(workers=2, mem_limit="200M"), text=text)
+    runs = store.query("SELECT status, error, field_sha256 FROM run WHERE experiment_id=?", (eid,))
+    big = [r for r in runs if "memory cap" in (r["error"] or "")]
+    assert big and all(r["status"] == "error" and "MemoryError" in r["error"] for r in big)
+    assert any(r["status"] == "ok" for r in runs)  # the small field still ran
+
+
+def test_parse_mem():
+    assert parse_mem("24G") == 24 * 2**30
+    assert parse_mem("1.5GiB") == int(1.5 * 2**30)
+    assert parse_mem("512M") == 512 * 2**20
+    assert parse_mem("80%", 1000) == 800
+    assert parse_mem("0.5", 1000) == 500
+    assert parse_mem(4096) == 4096
+    with pytest.raises(ValueError):
+        parse_mem("lots")
+
+
+def test_workers_are_recycled_and_memory_is_recorded(tmp_path, git_repo):
+    s, es = _run(tmp_path / "s.sqlite", git_repo)
+    p, ep = _run(tmp_path / "w.sqlite", git_repo, Execution(workers=2, max_runs_per_worker=3))
+    assert _results(s, es) == _results(p, ep)
+    names = {r[0] for r in p.query("SELECT DISTINCT name FROM metric WHERE name LIKE 'mem:%'")}
+    assert {"mem:reserved_bytes", "mem:peak_rss_bytes", "mem:worker_anon_bytes", "mem:retained_bytes"} <= names

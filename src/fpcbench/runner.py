@@ -17,6 +17,7 @@ processes (see :mod:`fpcbench.parallel`). Two kinds of bound axes:
 
 from __future__ import annotations
 
+import gc
 import math
 import multiprocessing
 import os
@@ -26,7 +27,8 @@ import tempfile
 import time
 import traceback
 from collections import OrderedDict
-from concurrent.futures import Future, ProcessPoolExecutor, as_completed
+from collections import defaultdict, deque
+from multiprocessing.connection import wait as mp_wait
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -40,7 +42,26 @@ from fpcbench.errorbound import ErrorBound
 from fpcbench.factory import make_compressor, resolve_compressor_spec
 from fpcbench.hashing import config_hash, sha256_array, sha256_bytes
 from fpcbench.metrics import bound_violations, error_metrics, passthrough_suspect, size_metrics
-from fpcbench.parallel import Execution, available_cpus, patched_environ, physical_core_cpus, worker_env
+from fpcbench.parallel import (
+    LEAK_REPORT_MIN,
+    CAP_FACTOR,
+    CAP_SLACK,
+    LEARNED_MARGIN,
+    MIN_RESERVATION,
+    PRIOR_BYTES_PER_VALUE,
+    RECYCLE_GROWTH,
+    Execution,
+    available_cpus,
+    fmt_bytes,
+    mem_available,
+    parse_mem,
+    patched_environ,
+    physical_core_cpus,
+    proc_status,
+    reset_peak_rss,
+    set_data_limit,
+    worker_env,
+)
 from fpcbench.provenance import cache as rcache
 from fpcbench.provenance import (
     ProvenanceStore,
@@ -224,6 +245,8 @@ class _Task:
     key: dict[str, Any]
     label: str
     cache: tuple[str, str, str] | None = None  # (result key, timing key, code fingerprint) hashes
+    n_values: int = 0  # field size, for memory estimates
+    nbytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -328,31 +351,19 @@ def _execute(task: _Task, x: np.ndarray, comp, stats_comp, ctx: _Context,
 _W: dict[str, Any] = {}
 
 
-def _worker_init(ctx: _Context, execution: Execution, cpu_queue) -> None:
-    cpu = -1
-    if cpu_queue is not None:
-        cpu = cpu_queue.get()
-        os.sched_setaffinity(0, {cpu})
-    _W.update(ctx=ctx, fields=OrderedDict(), comps={}, exec_metrics={
-        "exec:workers": execution.workers,
-        "exec:threads_per_worker": execution.threads_per_worker or 0,
-        "exec:cpu": cpu,
-    })
-
-
 def _worker_field(sha: str) -> np.ndarray:
     cache: OrderedDict = _W["fields"]
     if sha in cache:
         cache.move_to_end(sha)
         return cache[sha]
+    while len(cache) >= 2:
+        cache.popitem(last=False)
     # Copy-on-write map of the parent's .npy: pages are shared between workers
     # through the page cache, and the array is writable for compressors that
     # insist on it (writes stay private and never reach the file).
     x = np.load(_W["ctx"].field_paths[sha], mmap_mode="c")
     np.add.reduce(x, axis=None)  # touch every page now, not inside a timed iteration
     cache[sha] = x
-    while len(cache) > 2:
-        cache.popitem(last=False)
     return x
 
 
@@ -369,9 +380,58 @@ def _worker_comp(i: int):
     return comps[i]
 
 
-def _worker_run(task: _Task) -> tuple[dict[str, Any], str]:
-    comp, stats_comp = _worker_comp(task.comp)
-    return _execute(task, _worker_field(task.field), comp, stats_comp, _W["ctx"], _W["exec_metrics"])
+def _measured(fn, reservation: int | None):
+    """Run ``fn`` with this process's data segment capped at its current size
+    plus ``reservation`` bytes; return ``(result, peak RSS above the start or None)``."""
+    rss0 = proc_status("VmRSS")
+    hwm_ok = reset_peak_rss()
+    data0 = proc_status("VmData")
+    if reservation is not None and data0 is not None:
+        set_data_limit(data0 + reservation)
+    try:
+        out = fn()
+    finally:
+        if reservation is not None:
+            set_data_limit(None)
+    hwm = proc_status("VmHWM") if hwm_ok else None
+    return out, (max(hwm - rss0, 0) if hwm is not None and rss0 is not None else None)
+
+
+def _worker_main(conn, ctx: _Context, execution: Execution, cpu: int) -> None:
+    """Worker process: one task at a time over a pipe (``None`` stops it)."""
+    if cpu >= 0:
+        os.sched_setaffinity(0, {cpu})
+    _W.update(ctx=ctx, fields=OrderedDict(), comps={}, exec_metrics={
+        "exec:workers": execution.workers,
+        "exec:threads_per_worker": execution.threads_per_worker or 0,
+        "exec:cpu": cpu,
+    })
+    # OpenBLAS allocates its work buffer on first use; do that now, outside any
+    # run's memory cap (np.corrcoef in the error metrics goes through BLAS).
+    np.dot(np.ones((64, 64)), np.ones((64, 64)))
+    conn.send(("ready", None))
+    while True:
+        msg = conn.recv()
+        if msg is None:
+            return
+        task, field_path, chash, reservation = msg
+        gc.collect()
+        anon0 = proc_status("RssAnon")  # private memory only: excludes the mapped fields
+        ctx.field_paths.setdefault(task.field, field_path)
+        ctx.config_hashes.setdefault(task.comp, chash)
+        try:
+            comp, stats_comp = _worker_comp(task.comp)
+            x = _worker_field(task.field)
+            (row, line), peak = _measured(
+                lambda: _execute(task, x, comp, stats_comp, ctx, _W["exec_metrics"]), reservation)
+        except Exception as e:  # building the compressor or mapping the field failed
+            row = dict(**task.key, eb_abs=-1.0, status="error", started_at=_now(),
+                       error="".join(traceback.format_exception(e)), metrics=dict(_W["exec_metrics"]))
+            line, peak = f"{task.label}: ERROR {e!r}", None
+        oom = row["status"] == "error" and "MemoryError" in (row.get("error") or "")
+        gc.collect()
+        anon1 = proc_status("RssAnon")
+        conn.send(("done", (row, line, peak, oom, anon0, anon1)))
 
 
 # ---------------------------------------------------------------- parent side
@@ -441,8 +501,9 @@ def run_experiment(
 
     cctx = (rcache.make_context(cache, env, execution, exp.timing_iterations, exp.warmup)
             if cache != "off" else None)
-    n_reused = 0
-    pool = _Pool(exp, store, execution, scratch_dir, log) if execution.parallel else None
+    per_comp = len(axes) * exp.repeats
+    progress = _Progress(len(exp.datasets) * len(exp.compressors) * per_comp, log)
+    pool = _Pool(exp, store, execution, scratch_dir, log, progress) if execution.parallel else None
     try:
         for ds in exp.datasets:
             src = None
@@ -467,7 +528,8 @@ def run_experiment(
                     comp = _make(cspec, exp.backend)
                 except Exception as e:  # e.g. LibPressio or a plugin missing: record, continue
                     _record_unavailable(store, exp_id, fsha, cspec, axes, exp.repeats, e)
-                    log(f"{ds.name} {cspec.get('name') or cspec}: UNAVAILABLE {e!r}")
+                    progress.skip("unavailable", per_comp,
+                                  f"{ds.name} {cspec.get('name') or cspec}: UNAVAILABLE {e!r}")
                     continue
                 chash = store.add_compressor_config(comp)
                 build_id = store.add_build(build_for(comp))
@@ -486,6 +548,7 @@ def run_experiment(
                             scope="end_to_end", eb_mode=eb_mode, eb_value=eb_value, repeat=rep,
                         )
                         if store.has_ok_run(**key):
+                            progress.skip("already done")
                             continue
                         label = f"{ds.name} {comp.name} {eb_mode}={eb_value:g} rep={rep}"
                         ckeys = None
@@ -498,20 +561,19 @@ def run_experiment(
                                 store.reuse_run(src_id, experiment_id=exp_id, copy_timings=tmatch,
                                                 result_key=ckeys[0], timing_key=ckeys[1],
                                                 code_fingerprint=fp_hash)
-                                n_reused += 1
-                                log(f"{label}: reused run {src_id[:8]}"
-                                    + ("" if tmatch else " (results only, timings not comparable)"))
+                                progress.skip("reused", msg=f"{label}: reused run {src_id[:8]}"
+                                              + ("" if tmatch else " (results only, timings not comparable)"))
                                 continue
                         tasks.append(_Task(
                             field=fsha, comp=ci, eb_mode=eb_mode, eb_value=eb_value, eb=eb, ts=ts, rep=rep,
                             vrange=vrange, key=key, label=label, cache=ckeys,
+                            n_values=int(x.size), nbytes=int(x.nbytes),
                         ))
                 if not tasks:
                     continue
                 if pool is not None:
                     pool.add_field(fsha, x)
                     pool.submit(ci, chash, tasks)
-                    pool.drain(block=False)
                     continue
                 ctx = _Context(exp.compressors, exp.backend, exp.stage_stats, exp.timing_iterations,
                                exp.warmup, {ci: chash}, {})
@@ -519,17 +581,18 @@ def run_experiment(
                 serial = {"exec:workers": 1, "exec:threads_per_worker": execution.threads_per_worker or 0,
                           "exec:cpu": -1}
                 for task in tasks:
-                    row, msg = _execute(task, x, comp, stats_comp, ctx, serial)
+                    (row, msg), peak = _measured(lambda: _execute(task, x, comp, stats_comp, ctx, serial), None)
+                    row["metrics"] = {**row.get("metrics", {}), "exec:concurrent": 1,
+                                      **({"mem:peak_rss_bytes": peak} if peak is not None else {})}
                     _record(store, task, row)
-                    log(msg)
+                    progress.skip("computed", msg=msg)
             del x
         if pool is not None:
-            pool.drain(block=True)
+            pool.pump(block=True)
     finally:
         if pool is not None:
             pool.close()
-    if n_reused:
-        log(f"{n_reused} run(s) reused from earlier experiments (--no-cache to recompute)")
+    log(progress.summary() + (" (--no-cache to recompute reused runs)" if progress.counts.get("reused") else ""))
     store.finish_experiment(exp_id)
     return exp_id
 
@@ -557,40 +620,113 @@ def _record(store: ProvenanceStore, task: _Task, row: dict[str, Any]) -> None:
             store.record_run_cache(rid, result_key=rh, timing_key=th, code_fingerprint=fp)
 
 
+class _Progress:
+    """``[done/total]`` with the total fixed up front; runs that are already
+    finished, reused from the cache or unavailable count as done at once."""
+
+    def __init__(self, total: int, log):
+        self.total, self.log = total, log
+        self.done = 0
+        self.counts: dict[str, int] = defaultdict(int)
+
+    def skip(self, kind: str, n: int = 1, msg: str | None = None) -> None:
+        self.done += n
+        self.counts[kind] += n
+        if msg is not None:
+            self.log(f"[{self.done}/{self.total}] {msg}")
+
+    def summary(self) -> str:
+        order = ("computed", "reused", "already done", "unavailable")
+        parts = [f"{self.counts[k]} {k}" for k in order if self.counts.get(k)]
+        return f"{self.total} runs: " + ", ".join(parts or ["none"])
+
+
+class _Worker:
+    def __init__(self, proc, conn, cpu: int):
+        self.proc, self.conn, self.cpu = proc, conn, cpu
+        self.item: _Item | None = None
+        self.concurrent = 0  # runs in flight when the current one started
+        self.runs = 0
+        self.anon_start: int | None = None
+
+
+@dataclass
+class _Item:
+    task: _Task
+    reservation: int
+    attempt: int = 0
+
+
 class _Pool:
-    """Worker processes; the parent is the only writer to the store."""
+    """Worker processes with memory-aware admission; the parent is the only
+    writer to the store. See :mod:`fpcbench.parallel` for the memory model."""
 
     def __init__(self, exp: Experiment, store: ProvenanceStore, execution: Execution,
-                 scratch_dir: str | Path | None, log):
-        self.store, self.log, self.execution = store, log, execution
+                 scratch_dir: str | Path | None, log, progress: _Progress):
+        self.store, self.log, self.execution, self.progress = store, log, execution, progress
         base = Path(scratch_dir or os.environ.get("FPCBENCH_SCRATCH") or store.path.resolve().parent)
         base.mkdir(parents=True, exist_ok=True)
         # Not /tmp: it is often tmpfs (RAM) and fields can be large.
         self.tmp = tempfile.TemporaryDirectory(prefix=".fpcbench-fields-", dir=base)
         self.ctx = _Context(exp.compressors, exp.backend, exp.stage_stats, exp.timing_iterations,
                             exp.warmup, {}, {})
-        self.executor = None
-        self.pending: dict[Future, _Task] = {}
-        self.done = self.total = 0
+        self.mp = multiprocessing.get_context("spawn")  # fresh interpreters: thread env vars apply at import
+        self.workers: list[_Worker] = []
+        self.queue: deque[_Item] = deque()
+        self.budget = 0
+        self.reserved = 0
+        self.learned: dict[int, float] = {}  # compressor index -> peak bytes per value
+        self.hog: tuple[float, str] | None = None  # largest measured peak and its run
+        self.retained: dict[str, tuple[int, int]] = {}  # compressor -> (runs, bytes kept after them)
+        self.recycled_for_growth = 0
+        self.cpus: list[int] = []
+
+    # ------------------------------------------------------------ workers
+    def _spawn(self, cpu: int) -> _Worker:
+        parent, child = self.mp.Pipe()
+        env = worker_env(self.execution.threads_per_worker)
+        # fixed mmap threshold: large arrays are returned to the OS when freed,
+        # so the data-segment cap measures what a run really holds
+        env.setdefault("MALLOC_MMAP_THRESHOLD_", str(1 << 20))
+        with patched_environ(env):
+            proc = self.mp.Process(target=_worker_main, args=(child, self.ctx, self.execution, cpu), daemon=True)
+            proc.start()
+        child.close()
+        return _Worker(proc, parent, cpu)
 
     def _start(self) -> None:
-        mp = multiprocessing.get_context("spawn")  # fresh interpreters: thread env vars apply at import
-        cpu_queue = None
+        n = self.execution.workers
         if self.execution.pin:
             cpus = physical_core_cpus()
-            if self.execution.workers > len(cpus):
+            if n > len(cpus):
                 cpus = available_cpus()
-            cpu_queue = mp.Queue()
-            for i in range(self.execution.workers):
-                cpu_queue.put(cpus[i % len(cpus)])
-        with patched_environ(worker_env(self.execution.threads_per_worker)):
-            self.executor = ProcessPoolExecutor(
-                max_workers=self.execution.workers, mp_context=mp, initializer=_worker_init,
-                initargs=(self.ctx, self.execution, cpu_queue),
-            )
-            # Spawn every worker now, while the environment is patched.
-            list(self.executor.map(_noop, range(self.execution.workers)))
+            self.cpus = [cpus[i % len(cpus)] for i in range(n)]
+        else:
+            self.cpus = [-1] * n
+        self.workers = [self._spawn(c) for c in self.cpus]
+        for w in self.workers:
+            if w.conn.recv()[0] != "ready":  # pragma: no cover
+                raise RuntimeError("worker failed to start")
+        # Budget measured now, with the workers' interpreters and imports resident.
+        avail = mem_available()
+        spec = self.execution.mem_limit or os.environ.get("FPCBENCH_MEM_LIMIT") or "80%"
+        self.budget = parse_mem(spec, avail)
+        self.log(f"{n} workers, memory budget for runs {fmt_bytes(self.budget)} "
+                 f"({spec} of {fmt_bytes(avail)} available)")
 
+    # ------------------------------------------------------------ memory
+    def _estimate(self, task: _Task) -> int:
+        # Measured peaks only ever raise the estimate: RSS high-water marks miss
+        # memory a run reuses from the worker's heap, so they can undercount.
+        bpv = max(PRIOR_BYTES_PER_VALUE, self.learned.get(task.comp, 0.0) * LEARNED_MARGIN)
+        return int(max(bpv * task.n_values, MIN_RESERVATION))
+
+    def _cap(self, reservation: int) -> int:
+        """Hard limit for one run's data segment: well above the estimate (a
+        backstop against runaways, not an accounting tool), at most the budget."""
+        return min(max(CAP_FACTOR * reservation, reservation + CAP_SLACK), max(self.budget, reservation))
+
+    # ------------------------------------------------------------ queue
     def add_field(self, sha: str, x: np.ndarray) -> None:
         if sha not in self.ctx.field_paths:
             path = Path(self.tmp.name) / f"{sha}.npy"
@@ -599,49 +735,177 @@ class _Pool:
 
     def submit(self, ci: int, chash: str, tasks: list[_Task]) -> None:
         self.ctx.config_hashes[ci] = chash
-        if self.executor is None:
-            # Workers get the context at start; it holds every field/config seen
-            # so far, later ones are passed with the task (see _worker_run_with).
+        if not self.workers:
             self._start()
         for t in tasks:
-            fut = self.executor.submit(_worker_run_with, t, self.ctx.field_paths[t.field], chash)
-            self.pending[fut] = t
-        self.total += len(tasks)
+            self.queue.append(_Item(t, 0))
+        self.pump(block=False)
 
-    def drain(self, *, block: bool) -> None:
-        if not self.pending:
+    def _busy(self) -> list[_Worker]:
+        return [w for w in self.workers if w.item is not None]
+
+    def _admit(self) -> None:
+        """Start queued runs in order while their reservations fit the budget.
+        The head of the queue waits for memory (no overtaking), so large fields
+        automatically run with fewer concurrent workers. A run larger than the
+        whole budget runs alone, capped at the budget."""
+        for w in self.workers:
+            if not self.queue:
+                return
+            if w.item is not None:
+                continue
+            item = self.queue[0]
+            if not item.reservation:
+                item.reservation = self._estimate(item.task)
+            busy = self._busy()
+            if busy and self.reserved + item.reservation > self.budget:
+                return
+            if not busy and item.reservation > self.budget:
+                self.log(f"{item.task.label}: estimated {fmt_bytes(item.reservation)} exceeds the budget "
+                         f"{fmt_bytes(self.budget)}; running it alone, capped at the budget")
+                item.reservation = self.budget
+            self.queue.popleft()
+            t = item.task
+            w.item = item
+            w.concurrent = len(busy) + 1
+            self.reserved += item.reservation
+            w.conn.send((t, self.ctx.field_paths[t.field], self.ctx.config_hashes[t.comp], self._cap(item.reservation)))
+
+    def pump(self, *, block: bool) -> None:
+        """Admit runs and record finished ones; with ``block``, until all are done."""
+        while True:
+            self._admit()
+            busy = self._busy()
+            if not busy:
+                if self.queue:  # pragma: no cover - _admit always starts one on an idle pool
+                    continue
+                return
+            ready = mp_wait([w.conn for w in busy] + [w.proc.sentinel for w in busy],
+                            timeout=None if block else 0)
+            if not ready and not block:
+                return
+            for w in busy:
+                if w.conn in ready:
+                    try:
+                        kind, payload = w.conn.recv()
+                    except (EOFError, OSError):
+                        self._died(w)
+                        continue
+                    self._finished(w, *payload)
+                elif w.proc.sentinel in ready:
+                    self._died(w)
+
+    def _release(self, w: _Worker) -> _Item:
+        item, w.item = w.item, None
+        self.reserved -= item.reservation
+        return item
+
+    def _retry(self, item: _Item, why: str) -> bool:
+        """Requeue once with twice the reservation (at most the budget)."""
+        if item.attempt >= 1 or self._cap(item.reservation) >= self.budget:
+            return False
+        new = min(2 * item.reservation, self.budget)
+        self.log(f"{item.task.label}: {why} with {fmt_bytes(item.reservation)} reserved; "
+                 f"retrying with {fmt_bytes(new)}")
+        self.queue.appendleft(_Item(item.task, new, item.attempt + 1))
+        return True
+
+    def _finished(self, w: _Worker, row, line, peak, oom, anon0, anon1) -> None:
+        concurrent = w.concurrent
+        item = self._release(w)
+        t = item.task
+        retained = anon1 - anon0 if anon0 is not None and anon1 is not None else None
+        if retained is not None:
+            name = (row.get("metrics") or {}).get("info:compressor", f"compressor {t.comp}")
+            n, tot = self.retained.get(name, (0, 0))
+            self.retained[name] = (n + 1, tot + retained)
+        w.runs += 1
+        if w.anon_start is None:
+            w.anon_start = anon0
+        if peak is not None and t.n_values:
+            bpv = peak / t.n_values
+            if bpv > self.learned.get(t.comp, 0.0):
+                self.learned[t.comp] = bpv
+            if self.hog is None or peak > self.hog[0]:
+                self.hog = (peak, t.label)
+        if oom and self._retry(item, "out of memory"):
             return
-        futs = list(self.pending)
-        done = as_completed(futs) if block else [f for f in futs if f.done()]
-        for fut in done:  # written as they finish, so an interrupted run can be resumed
-            task = self.pending.pop(fut)
-            try:
-                row, msg = fut.result()
-            except Exception as e:  # worker died (e.g. a segfaulting compressor); resume retries
-                row = dict(**task.key, eb_abs=-1.0, status="error", started_at=_now(),
-                           error="".join(traceback.format_exception(e)), metrics={
-                               "exec:workers": self.execution.workers,
-                               "exec:threads_per_worker": self.execution.threads_per_worker or 0})
-                msg = f"{task.label}: WORKER FAILED {e!r}"
-            _record(self.store, task, row)
-            self.done += 1
-            self.log(f"[{self.done}/{self.total}] {msg}")
+        row["metrics"] = {**row.get("metrics", {}), "exec:concurrent": concurrent,
+                          "mem:reserved_bytes": item.reservation,
+                          **({"mem:peak_rss_bytes": peak} if peak is not None else {}),
+                          **({"mem:worker_anon_bytes": anon0} if anon0 is not None else {}),
+                          **({"mem:retained_bytes": retained} if retained is not None else {})}
+        if oom:
+            row["error"] = (f"run exceeded its memory cap of {fmt_bytes(self._cap(item.reservation))} above the worker's "
+                            f"baseline (budget {fmt_bytes(self.budget)}); --mem-limit raises the budget\n"
+                            + (row.get("error") or ""))
+        _record(self.store, t, row)
+        self.progress.skip("computed", msg=line)
+        self._maybe_recycle(w, anon1)
+
+    def _maybe_recycle(self, w: _Worker, anon: int | None) -> None:
+        """Replace a worker after ``max_runs_per_worker`` runs, or once its
+        private memory between runs grew by more than ``RECYCLE_GROWTH``, so a
+        slow leak in a compressor cannot build up over an experiment."""
+        limit = self.execution.max_runs_per_worker
+        grown = anon is not None and w.anon_start is not None and anon - w.anon_start > RECYCLE_GROWTH
+        if not ((limit and w.runs >= limit) or grown):
+            return
+        if grown:
+            self.log(f"worker on cpu {w.cpu}: private memory grew by {fmt_bytes(anon - w.anon_start)} "
+                     f"over {w.runs} runs; replacing it")
+            self.recycled_for_growth += 1
+        w.conn.send(None)
+        w.proc.join(timeout=10)
+        if w.proc.is_alive():  # pragma: no cover
+            w.proc.kill()
+        new = self._spawn(w.cpu)
+        if new.conn.recv()[0] != "ready":  # pragma: no cover
+            raise RuntimeError("replacement worker failed to start")
+        self.workers[self.workers.index(w)] = new
+
+    def _died(self, w: _Worker) -> None:
+        w.proc.join(timeout=5)
+        code = w.proc.exitcode
+        item = self._release(w)
+        t = item.task
+        how = f"signal {-code}" if code is not None and code < 0 else f"exit code {code}"
+        hint = " (SIGKILL: likely the system OOM killer)" if code == -9 else ""
+        # replace the worker, same CPU
+        idx = self.workers.index(w)
+        self.workers[idx] = self._spawn(w.cpu)
+        if self.workers[idx].conn.recv()[0] != "ready":  # pragma: no cover
+            raise RuntimeError("replacement worker failed to start")
+        if self._retry(item, f"worker died ({how}{hint})"):
+            return
+        row = dict(**t.key, eb_abs=-1.0, status="error", started_at=_now(),
+                   error=f"worker process died ({how}){hint} while running {t.label} with "
+                         f"{fmt_bytes(item.reservation)} reserved; --resume retries it",
+                   metrics={"exec:workers": self.execution.workers,
+                            "exec:threads_per_worker": self.execution.threads_per_worker or 0,
+                            "exec:cpu": w.cpu, "mem:reserved_bytes": item.reservation})
+        _record(self.store, t, row)
+        self.progress.skip("computed", msg=f"{t.label}: WORKER DIED ({how}){hint}")
 
     def close(self) -> None:
-        if self.executor is not None:
-            self.executor.shutdown(wait=True, cancel_futures=True)
+        for w in self.workers:
+            try:
+                w.conn.send(None)
+            except (OSError, BrokenPipeError):
+                pass
+        for w in self.workers:
+            w.proc.join(timeout=10)
+            if w.proc.is_alive():  # pragma: no cover
+                w.proc.kill()
+        if self.hog is not None:
+            self.log(f"largest measured run: {fmt_bytes(self.hog[0])} ({self.hog[1]})")
+        leaky = sorted(((tot, n, name) for name, (n, tot) in self.retained.items()
+                        if tot > LEAK_REPORT_MIN), reverse=True)
+        if leaky:
+            self.log("memory kept by workers after runs (possible leaks; first runs include one-time "
+                     "allocations): " + ", ".join(f"{name} {fmt_bytes(tot)} over {n} runs"
+                                                   for tot, n, name in leaky))
         self.tmp.cleanup()
-
-
-def _noop(_: int) -> None:
-    return None
-
-
-def _worker_run_with(task: _Task, field_path: str, chash: str) -> tuple[dict[str, Any], str]:
-    ctx: _Context = _W["ctx"]
-    ctx.field_paths.setdefault(task.field, field_path)
-    ctx.config_hashes.setdefault(task.comp, chash)
-    return _worker_run(task)
 
 
 def _record_unavailable(store, exp_id, fsha, cspec, axes, repeats, exc) -> None:
