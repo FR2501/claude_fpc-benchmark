@@ -136,8 +136,11 @@ def _fmt(v: Any, nd: int = 3) -> str:
 
 
 def _table(header: list[str], rows: list[list[Any]]) -> str:
-    out = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
-    out += ["| " + " | ".join(_fmt(c) for c in row) + " |" for row in rows]
+    def cell(v: Any) -> str:  # a literal "|" (e.g. "zero | fixed+bsc") would split the cell
+        return _fmt(v).replace("|", "\\|")
+
+    out = ["| " + " | ".join(cell(h) for h in header) + " |", "|" + "|".join("---" for _ in header) + "|"]
+    out += ["| " + " | ".join(cell(c) for c in row) + " |" for row in rows]
     return "\n".join(out)
 
 
@@ -187,6 +190,7 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
     target_runs = [r for r in ok if "/" in r["eb_mode"]]
     sep = hints.get("series_sep")
     if bound_runs and not sep:
+        lines += ["", *rd_pivot(bound_runs)]
         lines += ["", "## Rate-distortion", ""]
         rows = [
             [r["field"], r["compressor"], f"{r['eb_mode']}={r['eb_value']:g}", r["size:compression_ratio"],
@@ -223,6 +227,43 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
                              "search bits/value", "search overshoot dB", "search bound / convert bound",
                              "saving"], rows))
     return "\n".join(lines) + "\n"
+
+
+def rd_pivot(runs: list[dict[str, Any]]) -> list[str]:
+    """Bits per value of every compressor side by side, one row per field and requested bound.
+
+    The smallest rate in a row is bold. Runs that violated their bound are marked ``!`` and
+    are not eligible as best.
+    """
+    order = compressor_order(runs)
+    idx = {(r["field"], r["eb_mode"], r["eb_value"], r["compressor"]): r for r in runs}
+    keys = sorted({(r["field"], r["eb_mode"], r["eb_value"]) for r in runs}, key=lambda k: (k[0], k[1], -k[2]))
+    wins: dict[str, int] = defaultdict(int)
+    rows = []
+    for f, mode, v in keys:
+        cells = {c: idx.get((f, mode, v, c)) for c in order}
+        valid = {c: r["size:bit_rate"] for c, r in cells.items()
+                 if r is not None and r["status"] == "ok" and r["size:bit_rate"] is not None}
+        best = min(valid, key=valid.get) if valid else None
+        if best:
+            wins[best] += 1
+        row: list[Any] = [f, f"{mode}={v:g}"]
+        for c in order:
+            r = cells[c]
+            if r is None:
+                row.append(None)
+                continue
+            txt = _fmt(r["size:bit_rate"])
+            if r["status"] != "ok":
+                txt += " !"
+            row.append(f"**{txt}**" if c == best else txt)
+        row.append(best or "-")
+        rows.append(row)
+    out = ["## Bits per value by compressor", "",
+           "Lowest rate per row in bold; `!` = bound violated (not eligible). "
+           "Best in " + ", ".join(f"{c} {wins[c]}" for c in order if wins[c]) + f" of {len(rows)} rows.", ""]
+    out.append(_table(["field", "bound", *order, "best"], rows))
+    return out
 
 
 def _split(runs: list[dict[str, Any]], sep: str) -> tuple[list[str], list[str]]:
