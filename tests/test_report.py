@@ -85,3 +85,34 @@ def test_prediction_report(tmp_path, git_repo):
     assert "## Rate-distortion" not in md
     pytest.importorskip("matplotlib")
     assert (out / "prediction_grid.png").stat().st_size > 10_000
+
+
+def test_passthrough_runs_are_flagged(tmp_path, git_repo):
+    """A bit-exact run at CR ~1 (MGARD-X's raw-copy fallback) is listed, not plotted or ranked."""
+    from fpcbench.metrics import passthrough_suspect
+
+    assert passthrough_suspect(1.0, 0.0, 1e-3)
+    assert not passthrough_suspect(1.0, 0.0, 0.0)      # lossless request: exact is expected
+    assert not passthrough_suspect(1.0, 1e-4, 1e-3)    # lossy but incompressible: a real point
+    assert not passthrough_suspect(3.0, 0.0, 1e-3)     # exact but compressed: fine
+
+    exp = "\n".join(l for l in EXP.splitlines() if not l.startswith(("targets", "  - {value"))
+                    and "report:" not in l)
+    db = tmp_path / "r.sqlite"
+    with ProvenanceStore(db) as store:
+        run_experiment(Experiment.from_yaml(exp), store, spec_yaml=exp, repo=git_repo, pip_freeze=False,
+                       log=lambda *_: None)
+        # make one run look like MGARD's fallback
+        rid = store.query("SELECT r.run_id FROM run r JOIN field f ON f.sha256 = r.field_sha256 JOIN config c "
+                          "ON c.config_hash = r.config_hash WHERE f.name='s3' AND r.eb_value=1.0e-3 "
+                          "AND c.canonical_json NOT LIKE '%huffman%'")[0]["run_id"]
+        store.conn.execute("UPDATE metric SET value=1.0 WHERE run_id=? AND name='size:compression_ratio'", (rid,))
+        store.conn.execute("UPDATE metric SET value=0.0 WHERE run_id=? AND name='error:max_abs'", (rid,))
+    out = tmp_path / "out"
+    assert main(["report", str(db), "-e", "rep", "-o", str(out)]) == 0
+    md = (out / "summary.md").read_text()
+    assert "## Suspicious runs (left out of tables and plots)" in md
+    assert "| s3 | base | rel=0.001 | 1 | 0 |" in md
+    assert "| s3 | rel=0.001 | - | **" in md   # the flagged cell is empty, not a win
+    rows = list(csv.DictReader(open(out / "runs.csv")))
+    assert [r["suspect"] for r in rows].count("passthrough") == 1

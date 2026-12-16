@@ -57,6 +57,10 @@ decoder's output.
 ## What to look at
 
 **E1** `rate_distortion.png`: PSNR against bits per value per field.
+Runs whose reconstruction is bit-exact at CR of about 1 under a non-zero bound
+(a compressor that stored the input raw, as MGARD-X does when its output would
+be larger) are listed under "Suspicious runs" and left out of tables and plots;
+the run log marks them `SUSPECT`.
 `summary.md` opens with bits per value of every compressor side by side
 (one row per field and bound, best in bold, wins counted), then the long
 table, which also lists max error over bound (should be at most 1),

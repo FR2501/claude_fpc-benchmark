@@ -41,7 +41,7 @@ from fpcbench.data import DatasetSpec, load
 from fpcbench.errorbound import ErrorBound
 from fpcbench.factory import make_compressor, resolve_compressor_spec
 from fpcbench.hashing import config_hash, sha256_array, sha256_bytes
-from fpcbench.metrics import bound_violations, error_metrics, size_metrics
+from fpcbench.metrics import bound_violations, error_metrics, passthrough_suspect, size_metrics
 from fpcbench.parallel import (
     LEAK_REPORT_MIN,
     CAP_FACTOR,
@@ -334,6 +334,8 @@ def _execute(task: _Task, x: np.ndarray, comp, stats_comp, ctx: _Context,
             f"{task.label}: CR={metrics['size:compression_ratio']:.2f} "
             f"PSNR={metrics['error:psnr']:.1f} viol={nviol}"
             + (f" status={status}" if status != "ok" else "")
+            + (" SUSPECT: lossless at CR~1, input probably stored uncompressed"
+               if passthrough_suspect(metrics["size:compression_ratio"], metrics["error:max_abs"], eb_abs) else "")
         )
         return row, msg
     except Exception as e:  # recorded, experiment continues

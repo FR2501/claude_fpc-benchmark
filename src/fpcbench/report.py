@@ -24,6 +24,7 @@ from typing import Any, Iterable
 
 import yaml
 
+from fpcbench.metrics import PASSTHROUGH_MAX_CR, passthrough_suspect
 from fpcbench.provenance import ProvenanceStore
 
 #: Categorical slots in fixed order (validated palette, light surface).
@@ -77,6 +78,12 @@ def load_runs(store: ProvenanceStore, experiment_id: str) -> list[dict[str, Any]
         timed = [ns for it, ns in s if it > 0] or [ns for _, ns in s]
         by_id[rid][f"time:{phase}_median_s"] = statistics.median(timed) / 1e9
     for r in runs:
+        r["suspect"] = (
+            "passthrough"
+            if r["status"] == "ok" and passthrough_suspect(r.get("size:compression_ratio"), r.get("error:max_abs"),
+                                                           r.get("eb_abs"))
+            else None
+        )
         r.setdefault("info:compressor", _label(r))
         r["compressor"] = r["info:compressor"]
         if r.get("time:compress_median_s"):
@@ -102,7 +109,7 @@ def _label(r: dict[str, Any]) -> str:
 CSV_FIRST = [
     "experiment_id", "field", "dataset", "compressor", "eb_mode", "eb_value", "eb_abs", "repeat", "status",
     "compressed_bytes", "size:compression_ratio", "size:bit_rate", "error:psnr", "error:max_abs", "error:rmse",
-    "error:bound_violations", "time:compress_median_s", "time:decompress_median_s",
+    "error:bound_violations", "suspect", "time:compress_median_s", "time:decompress_median_s",
 ]
 CSV_SKIP = {"canonical_json", "error", "search:trace", "shape", "_spec_order"}
 
@@ -124,7 +131,9 @@ def write_csv(runs: list[dict[str, Any]], path: Path) -> None:
 
 
 def _ok(runs: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [r for r in runs if r["repeat"] == 0 and r["status"] in ("ok", "bound_violated", "target_missed")]
+    """Rate-distortion points: first repeat, finished, and not a suspected raw copy."""
+    return [r for r in runs if r["repeat"] == 0 and r["status"] in ("ok", "bound_violated", "target_missed")
+            and not r.get("suspect")]
 
 
 def _fmt(v: Any, nd: int = 3) -> str:
@@ -200,6 +209,15 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
             if k not in seen:
                 seen.add(k)
                 lines.append(f"- {r['compressor']}: `{msg[0][:200]}`")
+    suspects = [r for r in runs if r["repeat"] == 0 and r.get("suspect")]
+    if suspects:
+        lines += ["", "## Suspicious runs (left out of tables and plots)", "",
+                  f"Reconstruction is bit-exact under a non-zero bound and CR <= {PASSTHROUGH_MAX_CR}: the "
+                  "compressor most likely stored the input uncompressed (MGARD-X does this when its output "
+                  "would be larger than the input).", ""]
+        lines.append(_table(["field", "compressor", "bound", "CR", "max err"],
+                            [[r["field"], r["compressor"], f"{r['eb_mode']}={r['eb_value']:g}",
+                              r["size:compression_ratio"], r["error:max_abs"]] for r in suspects]))
     ok = _ok(runs)
     bound_runs = [r for r in ok if "/" not in r["eb_mode"]]
     target_runs = [r for r in ok if "/" in r["eb_mode"]]

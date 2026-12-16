@@ -27,7 +27,22 @@ compressors:
   - {name: sz3, pressio: {compressor_id: sz3}}
   - {name: qoz, pressio: {compressor_id: qoz}}
   - {name: zfp, pressio: {compressor_id: zfp}}
-  - {name: mgard, pressio: {compressor_id: mgard}}
+  # MGARD-X defaults (multidim decomposition, Huffman with an 8192-entry dictionary)
+  # make it store fields raw at rel <= 1e-3: its L-inf quantizer step is
+  # 2*tol / ((L+1)(1+3^D)), about tol/120 in 3-D, so codes overflow the dictionary,
+  # the output exceeds the input, and MGARD-X copies the input instead (CR 1,
+  # zero error). singledim (step 2*tol / ((L+1)*D*4)), Huffman+zstd and a
+  # 65536-entry dictionary keep it compressing down to rel ~1e-5 and are better
+  # at every bound in a 1.6.0 check (smooth 100x250x250 and NCEP air). Its max
+  # error stays at 5-20% of the bound; that is MGARD's conservative L-inf
+  # guarantee, not a setting.
+  - name: mgard
+    pressio:
+      compressor_id: mgard
+      compressor_config:
+        mgard:decomposition_str: singledim
+        mgard:lossless_type_str: huffman_zstd
+        mgard:huff_dict_size: 65536
   - {name: szx, pressio: {compressor_id: szx}}
   - {name: pqe-lorenzo, preset: pqe/lorenzo-linear-huffman-zstd}
   # Same quantizer and backends as the E4 arms of the same names. BSC needs
