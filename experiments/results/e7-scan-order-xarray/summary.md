@@ -1,8 +1,8 @@
 # e7-scan-order-xarray
 
-- experiment id: `c5cf27ec-69da-4c62-838a-bc1bf5176842`
-- started 2026-12-16T23:42:14.547845+00:00, finished 2026-12-16T23:45:28.392674+00:00
-- code: `92ec8fc333f4`, environment: `9f73804a4c48`
+- experiment id: `62a7ca8a-7a85-4ebf-ac97-0c19f29a710f`
+- started 2026-12-16T23:47:46.326614+00:00, finished 2026-12-16T23:50:57.619894+00:00
+- code: `0e7c941400bf`, environment: `9f73804a4c48`
 
 Runs by status: ok 1160
 

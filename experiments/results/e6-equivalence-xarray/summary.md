@@ -1,6 +1,6 @@
 # e6-equivalence-xarray
 
-- code: `ade5d97b394f`
+- code: `5d0567adf0b4`
 - fields:
 - `air` ref:xarray:ncep-air/air float32[730, 25, 53] sha256 `3a21e5ecbc13aed4`
 - `u` ref:xarray:era-interim/u float32[6, 241, 480] sha256 `e52385307278131a`
