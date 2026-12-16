@@ -116,3 +116,38 @@ def test_passthrough_runs_are_flagged(tmp_path, git_repo):
     assert "| s3 | rel=0.001 | - | **" in md   # the flagged cell is empty, not a win
     rows = list(csv.DictReader(open(out / "runs.csv")))
     assert [r["suspect"] for r in rows].count("passthrough") == 1
+
+
+def test_bound_plots(tmp_path, git_repo):
+    """Rate-vs-bound and size-vs-reference plots; violating runs are marked, not joined."""
+    pytest.importorskip("matplotlib")
+    exp = """
+name: bnd
+datasets:
+  - {name: s3, synthetic: smooth, shape: [16, 16, 16], seed: 1}
+  - {name: s2, synthetic: step, shape: [40, 40], seed: 2}
+  - {name: n2, synthetic: noise, shape: [40, 40], seed: 3}
+  - {name: m2, synthetic: smooth, shape: [48, 48], seed: 4}
+error_bounds:
+  - {mode: rel, value: [1.0e-1, 1.0e-2, 1.0e-3, 1.0e-4]}
+compressors:
+  - {name: ref, preset: pqe/lorenzo-linear-zstd}
+  - {name: a, preset: pqe/lorenzo-linear-huffman-zstd}
+  - name: zero
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: zstd, level: 3}}
+report: {reference: ref}
+"""
+    db = tmp_path / "r.sqlite"
+    with ProvenanceStore(db) as store:
+        run_experiment(Experiment.from_yaml(exp), store, spec_yaml=exp, repo=git_repo, pip_freeze=False,
+                       log=lambda *_: None)
+        store.conn.execute("UPDATE run SET status='bound_violated' WHERE eb_value=1.0e-4 AND config_hash IN "
+                           "(SELECT config_hash FROM config WHERE canonical_json LIKE '%\"zero\"%')")
+    out = tmp_path / "out"
+    assert main(["report", str(db), "-e", "bnd", "-o", str(out)]) == 0
+    for png in ("rate_vs_bound.png", "size_vs_reference.png"):
+        assert (out / png).stat().st_size > 10_000
+    # the CLI flag overrides (or supplies) the hint, e.g. for experiments run before the hint existed
+    out2 = tmp_path / "out2"
+    assert main(["report", str(db), "-e", "bnd", "-o", str(out2), "--reference", "a"]) == 0
+    assert (out2 / "size_vs_reference.png").exists()

@@ -56,7 +56,13 @@ decoder's output.
 
 ## What to look at
 
-**E1** `rate_distortion.png`: PSNR against bits per value per field.
+**E1** `rate_distortion.png`: PSNR against bits per value per field. PSNR
+hides how much of its max-error budget a compressor uses, so for the pointwise
+bound itself look at `rate_vs_bound.png` (bits per value at each requested
+bound) and `size_vs_reference.png` (compressed size relative to SZ3 at the same
+bound, below 1 = smaller). Lines join valid runs only; bound violations (x) and
+raw copies (hollow square) are drawn as separate marks. For an E1 database from
+before this hint existed: `fpcbench report DB -e e1-rd-baseline -o DIR --reference sz3`.
 Runs whose reconstruction is bit-exact at CR of about 1 under a non-zero bound
 (a compressor that stored the input raw, as MGARD-X does when its output would
 be larger) are listed under "Suspicious runs" and left out of tables and plots;

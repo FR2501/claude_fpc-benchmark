@@ -54,4 +54,4 @@ compressors:
 # fpzip and bit_grooming take precision knobs (fpzip:prec, bit_grooming:n_sig_digits)
 # instead of an abs bound, so they need a native-option sweep axis (not yet built).
 environment: {threads: 1}
-report: {}
+report: {reference: sz3}   # size_vs_reference.png: every compressor relative to SZ3

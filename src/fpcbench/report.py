@@ -472,6 +472,9 @@ def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[P
         plt.close(fig)
         written.append(p)
 
+    if bound_runs and not sep:
+        written += _bound_plots(plt, runs, fields, order, color, hints.get("reference"), out)
+
     target_runs = [r for r in ok if "/" in r["eb_mode"]]
     if target_runs:
         fig, (a1, a2) = plt.subplots(1, 2, figsize=(10.5, 4))
@@ -503,6 +506,117 @@ def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[P
         fig.savefig(p, dpi=150, facecolor="white")
         plt.close(fig)
         written.append(p)
+    return written
+
+
+def _bound_marks(r: dict[str, Any]) -> str | None:
+    """Why a finished bound run is not a valid point: ``violated``, ``passthrough`` or None."""
+    if r["status"] == "bound_violated":
+        return "violated"
+    if r.get("suspect"):
+        return "passthrough"
+    return None
+
+
+_MARK_STYLE = {
+    "violated": dict(marker="x", markersize=7, linestyle="none", markeredgewidth=1.8),
+    "passthrough": dict(marker="s", markersize=6, linestyle="none", markerfacecolor="white", markeredgewidth=1.5),
+}
+_MARK_LABEL = {"violated": "bound violated (not a valid point)", "passthrough": "stored raw (not a valid point)"}
+
+
+def _bound_plots(plt, runs, fields, order, color, reference: str | None, out: Path) -> list[Path]:
+    """Rate against the requested bound, and size relative to a reference compressor.
+
+    PSNR-vs-rate hides whether a compressor uses its max-error budget; at a fixed pointwise
+    bound the fair comparison is bits per value at that bound. Lines join valid runs only;
+    bound-violating and raw-copy runs are drawn as separate marks.
+    """
+    from matplotlib.lines import Line2D
+
+    sweep = [r for r in runs if r["repeat"] == 0 and "/" not in r["eb_mode"]
+             and r["status"] in ("ok", "bound_violated")]
+    modes = sorted({r["eb_mode"] for r in sweep})
+    xlabel = f"requested bound ({modes[0]})" if len(modes) == 1 else "requested bound"
+    idx = {(r["field"], r["compressor"], r["eb_mode"], r["eb_value"]): r for r in sweep}
+    n = len(fields)
+    cols = min(3, n)
+    nrows = math.ceil(n / cols)
+    written = []
+
+    def finish(fig, axes, handles, title, name):
+        for ax in list(axes.flat)[n:]:
+            ax.set_visible(False)
+        axes[0][0].invert_xaxis()   # loose -> tight, left to right (axes are shared)
+        ncol = min(len(handles), 2 if cols == 1 else 4)
+        fig.legend(handles=handles, loc="lower center", ncol=ncol, frameon=False, fontsize=9)
+        fig.suptitle(title, color=TEXT, x=0.01, ha="left")
+        rows_leg = math.ceil(len(handles) / ncol)
+        fig.tight_layout(rect=(0, 0.035 * rows_leg + 0.01, 1, 0.96))
+        p = out / name
+        fig.savefig(p, dpi=150, facecolor="white")
+        plt.close(fig)
+        written.append(p)
+
+    def mark_handles(seen):
+        return [Line2D([], [], color=TEXT2, label=_MARK_LABEL[m], **_MARK_STYLE[m]) for m in _MARK_STYLE if m in seen]
+
+    # 1) bits per value against the requested bound
+    fig, axes = plt.subplots(nrows, cols, figsize=(4.6 * cols, 3.6 * nrows), squeeze=False, sharex=True)
+    seen: set[str] = set()
+    for ax, f in zip(axes.flat, fields):
+        for c in order:
+            rs = sorted((r for r in sweep if r["field"] == f and r["compressor"] == c), key=lambda r: r["eb_value"])
+            good = [(r["eb_value"], r["size:bit_rate"]) for r in rs if not _bound_marks(r)]
+            if good:
+                ax.plot(*zip(*good), color=color[c], linewidth=2, marker="o", markersize=4)
+            for m in _MARK_STYLE:
+                pts = [(r["eb_value"], r["size:bit_rate"]) for r in rs if _bound_marks(r) == m]
+                if pts:
+                    seen.add(m)
+                    ax.plot(*zip(*pts), color=color[c], **_MARK_STYLE[m])
+        _style(ax, xlabel, "bits per value", f)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        _plain_log(ax.yaxis)
+    present = [c for c in order if any(r["compressor"] == c for r in sweep)]
+    handles = [Line2D([], [], color=color[c], linewidth=2, marker="o", markersize=4, label=c) for c in present]
+    finish(fig, axes, handles + mark_handles(seen), "Rate at each requested max-error bound (lower is better)",
+           "rate_vs_bound.png")
+
+    # 2) compressed size relative to the reference compressor at the same bound
+    if reference and any(r["compressor"] == reference for r in sweep):
+        fig, axes = plt.subplots(nrows, cols, figsize=(4.6 * cols, 3.6 * nrows), squeeze=False, sharex=True)
+        seen = set()
+        for ax, f in zip(axes.flat, fields):
+            for c in order:
+                if c == reference:
+                    continue
+                good, marked = [], defaultdict(list)
+                for (ff, cc, mode, v), r in sorted(idx.items(), key=lambda kv: kv[0][3]):
+                    if ff != f or cc != c:
+                        continue
+                    b = idx.get((f, reference, mode, v))
+                    if b is None or _bound_marks(b):
+                        continue   # no valid reference point to compare against
+                    pt = (v, r["compressed_bytes"] / b["compressed_bytes"])
+                    m = _bound_marks(r)
+                    (marked[m] if m else good).append(pt)
+                if good:
+                    ax.plot(*zip(*good), color=color[c], linewidth=2, marker="o", markersize=4)
+                for m, pts in marked.items():
+                    seen.add(m)
+                    ax.plot(*zip(*pts), color=color[c], **_MARK_STYLE[m])
+            ax.axhline(1.0, color=TEXT2, linewidth=1, linestyle="--")
+            _style(ax, xlabel, f"size / {reference}", f)
+            ax.set_xscale("log")
+            ax.set_yscale("log")
+            _plain_log(ax.yaxis)
+        handles = [Line2D([], [], color=color[c], linewidth=2, marker="o", markersize=4, label=c)
+                   for c in present if c != reference]
+        finish(fig, axes, handles + mark_handles(seen),
+               f"Compressed size relative to {reference} at the same bound (below 1 = smaller than {reference})",
+               "size_vs_reference.png")
     return written
 
 
@@ -544,7 +658,8 @@ def _prediction_grid(plt, runs, fields, sep, out: Path) -> Path:
     return p
 
 
-def report(db: Path, experiment: str, out: Path, *, baseline: str | None = None, candidate: str | None = None) -> list[Path]:
+def report(db: Path, experiment: str, out: Path, *, baseline: str | None = None, candidate: str | None = None,
+           reference: str | None = None) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     with ProvenanceStore(db) as store:
         exp = latest_experiment(store, experiment)
@@ -558,6 +673,8 @@ def report(db: Path, experiment: str, out: Path, *, baseline: str | None = None,
         hints["baseline"] = baseline
     if candidate:
         hints["candidate"] = candidate
+    if reference:
+        hints["reference"] = reference
     order = [c.get("name") for c in spec.get("compressors", []) if isinstance(c, dict) and c.get("name")]
     for r in runs:
         r["_spec_order"] = order

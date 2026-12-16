@@ -50,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("--out", "-o", type=Path, required=True)
     rep.add_argument("--baseline", help="compressor name to compare against")
     rep.add_argument("--candidate", help="compressor name compared to the baseline")
+    rep.add_argument("--reference", help="compressor every other one is compared to by size at each bound "
+                                         "(size_vs_reference.png; overrides the experiment's report hint)")
 
     d = sub.add_parser("data", help="dataset catalog: list, fetch, verify")
     dsub = d.add_subparsers(dest="data_cmd", required=True)
@@ -101,7 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "report":
         from fpcbench.report import report
 
-        for f in report(args.db, args.experiment, args.out, baseline=args.baseline, candidate=args.candidate):
+        for f in report(args.db, args.experiment, args.out, baseline=args.baseline, candidate=args.candidate,
+                          reference=args.reference):
             print(f)
     elif args.cmd == "data":
         from fpcbench.catalog import Catalog
