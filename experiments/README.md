@@ -9,7 +9,7 @@ reports) and each answer one question.
 | [E1](e1-rd-baseline.yaml) | Where do the LibPressio compressors sit, and where does a plain Lorenzo PQE pipeline sit among them? | SZ3, QoZ, ZFP, MGARD, SZx, `pqe/lorenzo-linear-huffman-zstd` | 10 fields from Hurricane, Miranda, CESM-ATM; rel 1e-2 to 1e-6 |
 | [E2](e2-pqe-vs-sz3-lorenzo.yaml) | Does the native PQE pipeline reproduce SZ3 when both run the same algorithm? | SZ3 restricted to Lorenzo (no regression, no interpolation) vs. the same PQE preset | 7 fields; rel 1e-2 to 1e-5 |
 | [E3](e3-fixed-psnr.yaml) | How many bits does a MaxAE quantizer waste when the real target is PSNR? | SZ3, ZFP, PQE Lorenzo | 4 fields (3 cropped); PSNR 40 to 100 dB |
-| E4 ([SDRBench](e4-prediction-sdrbench.yaml), [xarray](e4-prediction-xarray.yaml)) | Is prediction useful at all under a pointwise abs bound with a linear quantizer? | Same linear quantizer; predictor zero / Lorenzo / Lorenzo-2 × backend Huffman / Huffman+zstd / fixed-width+zstd | 7 cropped SDRBench fields, or NCEP air + ERA-Interim u, z; rel 1e-1 to 1e-6 |
+| E4 ([SDRBench](e4-prediction-sdrbench.yaml), [xarray](e4-prediction-xarray.yaml)) | Is prediction useful at all under a pointwise abs bound with a linear quantizer? | Same linear quantizer; predictor zero / Lorenzo / Lorenzo-2 × backend Huffman, Huffman+zstd, fixed-width codes + gzip / zstd / bzip2 / BSC | 7 cropped SDRBench fields, or NCEP air + ERA-Interim u, z; rel 1e-1 to 1e-6 |
 
 ## Run them
 
@@ -106,9 +106,18 @@ How to read it:
   exploits as an implicit "previous value" predictor. A zero-predictor win that
   appears only with zstd at loose bounds comes from that, not from the
   quantizer.
-- *fixed + zstd*: no entropy coder, so zstd sees every code at 32 bits
-  (2^24 bins). This is the same for all predictors, but it penalises sparse
-  code distributions less than Huffman does.
+- *fixed + gzip / zstd / bzip2 / BSC*: no entropy coder; the codes go to the
+  general-purpose coder as 32-bit little-endian integers (2^24 bins), as in
+  Richter & Schäfer (IEEE Access) for univariate series. The coders are in
+  order of increasing context: LZ77 with a 32 KiB window (gzip), LZ77 with a
+  large window and a better entropy stage (zstd), BWT + MTF + Huffman (bzip2),
+  BWT + QLFC with LZP preprocessing (BSC). If the advantage of prediction
+  shrinks along that order, the coder is doing the decorrelation.
+- BSC needs libbsc, which is in neither Spack nor PyPI:
+  `scripts/build-libbsc.sh` builds the pinned v3.4.1 into `.local/libbsc`
+  (no `-march=native`, no OpenMP, so the output is identical on every
+  machine). The run script builds it when an experiment needs it; its version,
+  commit and library hash are recorded with every run.
 
 The xarray fields are int16-packed in the source file (air on a 0.01 K grid,
 u on a ~0.0016 m/s grid), so the tightest bounds approach lossless coding of
