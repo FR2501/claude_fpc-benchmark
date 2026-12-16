@@ -1,0 +1,38 @@
+# E6 (SDRBench, E4 fields): PQE with Lorenzo = direct quantization + lossless integer transform?
+#
+# Theorem (exact arithmetic, no bin limit): with bin width D = 2 eb and a
+# closed-loop predictor with integer weights (Lorenzo of any order/dimension),
+# the reconstruction is D * round(x / D) at every point, and the codes are the
+# integer Lorenzo difference of the direct codes. Prediction then changes only
+# the integer stream handed to the coder, never the reconstruction.
+#
+# Run with the checker, which compares the framework's own PQ loop arm by arm
+# and attributes every exception (outliers, float lattice drift, ties):
+#   fpcbench equivalence experiments/e6-equivalence-sdrbench.yaml -o results/e6-equivalence-sdrbench
+# It uses datasets, error_bounds and the predictors of the compressors below.
+# `fpcbench run` also works on this file (output_sha256 per run shows which
+# reconstructions are bit-identical) but is not needed.
+name: e6-equivalence-sdrbench
+description: Lorenzo closed loop vs. direct quantization, bit by bit
+datasets:
+  - {ref: "sdrbench:Hurricane-ISABEL/Pf48", subset: [[0, 50], [0, 250], [0, 250]]}
+  - {ref: "sdrbench:Hurricane-ISABEL/QVAPORf48", subset: [[0, 50], [0, 250], [0, 250]]}
+  - {ref: "sdrbench:Hurricane-ISABEL/Uf48", subset: [[0, 50], [0, 250], [0, 250]]}
+  - {ref: "sdrbench:Miranda/density", subset: [[0, 128], [0, 192], [0, 192]]}
+  - {ref: "sdrbench:Miranda/velocityx", subset: [[0, 128], [0, 192], [0, 192]]}
+  - {ref: "sdrbench:CESM-ATM/TS", subset: [[0, 900], [0, 1800]]}
+  - {ref: "sdrbench:CESM-ATM/CLDHGH", subset: [[0, 900], [0, 1800]]}
+error_bounds:
+  - {mode: rel, value: [1.0e-1, 1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6]}
+repeats: 1
+timing_iterations: 1
+warmup: false
+stage_stats: false
+compressors:
+  - name: "zero | fixed"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: none}}
+  - name: "lorenzo | fixed"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: none}}
+  - name: "lorenzo2 | fixed"
+    pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: none}}
+environment: {threads: 1}

@@ -10,6 +10,8 @@ reports) and each answer one question.
 | [E2](e2-pqe-vs-sz3-lorenzo.yaml) | Does the native PQE pipeline reproduce SZ3 when both run the same algorithm? | SZ3 restricted to Lorenzo (no regression, no interpolation) vs. the same PQE preset | 7 fields; rel 1e-2 to 1e-5 |
 | [E3](e3-fixed-psnr.yaml) | How many bits does a MaxAE quantizer waste when the real target is PSNR? | SZ3, ZFP, PQE Lorenzo | 4 fields (3 cropped); PSNR 40 to 100 dB |
 | E4 ([SDRBench](e4-prediction-sdrbench.yaml), [xarray](e4-prediction-xarray.yaml)) | Is prediction useful at all under a pointwise abs bound with a linear quantizer? | Same linear quantizer; predictor zero / Lorenzo / Lorenzo-2 × backend Huffman, Huffman+zstd, fixed-width codes + gzip / zstd / bzip2 / BSC | 7 cropped SDRBench fields, or NCEP air + ERA-Interim u, z; rel 1e-1 to 1e-6 |
+| E6 ([SDRBench](e6-equivalence-sdrbench.yaml), [xarray](e6-equivalence-xarray.yaml)) | Does PQE with Lorenzo reconstruct exactly what direct quantization does, with codes = integer Lorenzo difference of the direct codes (Theorem 1)? Where not, why? | The framework's own PQ loop: zero vs. Lorenzo-1/-2, linear quantizer 2^24 bins, run by `fpcbench equivalence` | E4 fields, or xarray + synthetic float32/float64; rel 1e-1 to 1e-6 |
+| E7 ([SDRBench 3D](e7-scan-order-sdrbench.yaml), [2D](e7-scan-order-sdrbench-2d.yaml), [xarray](e7-scan-order-xarray.yaml)) | How much of BSC's gain over order-0 entropy comes from the scan order of the codes? | Same codes (zero / Lorenzo-1) serialized in C order, every other axis order, Morton, Hilbert, a fixed shuffle; into BSC, bzip2, zstd (Huffman as invariance check) | E4 fields (split by dimension), or xarray + synthetic; rel 1e-1 to 1e-5 |
 
 ## Run them
 
@@ -18,6 +20,7 @@ Spack"), with `pip install -e '.[plot]'`:
 
 ```bash
 scripts/run-first-experiments.sh            # e4x e4 e1 e2 e3; or name some: e4x e2
+scripts/run-first-experiments.sh e6 e7 e7-2d  # equivalence check and scan-order ablation (SDRBench)
 ```
 
 `e4x` needs no SDRBench download: it uses two small netCDF files from the
@@ -137,7 +140,38 @@ u on a ~0.0016 m/s grid), so the tightest bounds approach lossless coding of
 that grid. Results from this sandbox (no SDRBench access) are in
 [`results/e4-prediction-xarray/`](results/e4-prediction-xarray/).
 
-## Provenance
+**E6** `summary.md` of `fpcbench equivalence` (one row per field, bound and
+Lorenzo arm; CSV next to it). In exact arithmetic the Lorenzo arm reconstructs
+`D·round(x/D)` (D = 2 eb) at every point and its codes are `(I - W) k`. The
+columns say where the implementation departs from that and why:
+
+- *outliers*: zero arm (how many beyond the 2^24 bin limit; the rest are
+  points within an ulp of a cell edge whose dtype-rounded value exceeds eb)
+  and Lorenzo arm.
+- *identical / ulp-only*: bit-identical reconstructions, and those in the
+  same cell with different last bits (`p + D r` and `D k` round differently).
+- *drift*: largest offset of the Lorenzo arm's effective lattice from the
+  direct one, in units of D. The prediction is a float sum of reconstructed
+  values, and their rounding errors feed the next prediction, so the lattice
+  offset is rounding noise integrated by `(I - W)^-1` (one cumulative sum per
+  axis for Lorenzo-1, two for Lorenzo-2). Once it reaches D/2 the arm
+  reconstructs some points in the neighbouring cell (*flips*, still within
+  the bound) and the codes stop matching `(I - W) k` (*!=Dk*).
+- *ties*: values exactly on a rounding tie (round-half-even is not
+  shift-invariant either); *viol*: bound violations (must be 0).
+
+The test (`tests/test_equivalence.py`) checks the exact case bit for bit
+(dyadic values and bin width, where every float operation is exact) and that
+the checker attributes outliers and drift.
+
+**E7** `scan_order.png` (rows: fields; columns: predictor × backend; lines:
+bits/value relative to C order, H0 dashed) and the tables "Rate relative to
+the reference order" and "Share of the context gain retained" (gain = H0 -
+bits/value, as a fraction of the C-order gain), then bits per value per order
+for each predictor and backend. The PQ loop is the same in every arm; `coder:
+{type: scan, order: ..., inner: {type: fixed}}` only permutes the code stream
+(and inverts it on decode). Huffman runs in C and shuffled order must give the
+same rate. `scripts/make-scan-experiments.py` writes the three YAML files.
 
 Every run row links the field's content hash, its source file's hash (and the
 catalog checksum it was verified against), the fully resolved compressor

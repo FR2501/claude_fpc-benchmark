@@ -222,6 +222,11 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
     bound_runs = [r for r in ok if "/" not in r["eb_mode"]]
     target_runs = [r for r in ok if "/" in r["eb_mode"]]
     sep = hints.get("series_sep")
+    if hints.get("scan_order"):
+        from fpcbench.scanreport import scan_tables
+
+        lines += ["", *scan_tables(bound_runs)]
+        bound_runs = []
     if bound_runs and not sep:
         lines += ["", *rd_pivot(bound_runs)]
         lines += ["", "## Rate-distortion", ""]
@@ -403,6 +408,12 @@ def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[P
         import matplotlib.pyplot as plt
     except ImportError:
         return []
+    if hints.get("scan_order"):
+        from fpcbench.scanreport import scan_plot
+
+        bound_runs = [r for r in _ok(runs) if "/" not in r["eb_mode"]]
+        path = scan_plot(plt, bound_runs, out) if bound_runs else None
+        return [path] if path else []
     order = compressor_order(runs)
     if len(order) > len(SERIES_COLORS) and not hints.get("series_sep"):
         raise ValueError(f"{len(order)} compressors; split the plot (at most {len(SERIES_COLORS)} series)")

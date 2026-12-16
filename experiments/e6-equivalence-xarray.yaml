@@ -1,0 +1,36 @@
+# E6 (xarray + synthetic): PQE with Lorenzo = direct quantization + lossless integer transform?
+#
+# Theorem (exact arithmetic, no bin limit): with bin width D = 2 eb and a
+# closed-loop predictor with integer weights (Lorenzo of any order/dimension),
+# the reconstruction is D * round(x / D) at every point, and the codes are the
+# integer Lorenzo difference of the direct codes. Prediction then changes only
+# the integer stream handed to the coder, never the reconstruction.
+#
+# Run with the checker, which compares the framework's own PQ loop arm by arm
+# and attributes every exception (outliers, float lattice drift, ties):
+#   fpcbench equivalence experiments/e6-equivalence-xarray.yaml -o results/e6-equivalence-xarray
+# It uses datasets, error_bounds and the predictors of the compressors below.
+# `fpcbench run` also works on this file (output_sha256 per run shows which
+# reconstructions are bit-identical) but is not needed.
+name: e6-equivalence-xarray
+description: Lorenzo closed loop vs. direct quantization, bit by bit
+datasets:
+  - {ref: "xarray:ncep-air/air"}
+  - {ref: "xarray:era-interim/u"}
+  - {ref: "xarray:era-interim/z"}
+  - {name: smooth32, synthetic: smooth, shape: [64, 64, 64], dtype: float32, seed: 0}
+  - {name: smooth64, synthetic: smooth, shape: [64, 64, 64], dtype: float64, seed: 0}
+error_bounds:
+  - {mode: rel, value: [1.0e-1, 1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6]}
+repeats: 1
+timing_iterations: 1
+warmup: false
+stage_stats: false
+compressors:
+  - name: "zero | fixed"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: none}}
+  - name: "lorenzo | fixed"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: none}}
+  - name: "lorenzo2 | fixed"
+    pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: none}}
+environment: {threads: 1}
