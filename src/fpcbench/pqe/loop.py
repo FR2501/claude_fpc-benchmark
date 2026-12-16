@@ -98,6 +98,7 @@ class PQLoop(Stage[Field, QuantCodes]):
         state_bytes = self.state_codec.encode(state)
         state = self.state_codec.decode(state_bytes)  # decoder sees the same lossy state
         codes = np.empty(shape, dtype=np.uint32)
+        self.quantizer.begin(ctx)
         for h in self.hooks:
             h.on_start(ctx)
         for wave in self.traversal.waves(shape):

@@ -11,9 +11,10 @@
 #   RESULTS         output directory           (default: ./results)
 #   ALLOW_DIRTY=1   run with uncommitted changes (the diff is stored)
 #
-# Run it from the virtualenv that sees LibPressio (see README, "Installing
-# LibPressio with Spack"). Without LibPressio the native PQE runs still work and
-# every LibPressio run is recorded as an error.
+# Uses ./.venv (from scripts/setup-spack-env.sh, sees LibPressio) when it
+# exists, activated or not; VENV_DIR=... overrides. Installs the plot/netcdf
+# extras if missing, without touching numpy. Without LibPressio the native PQE
+# runs still work and every LibPressio run is recorded as an error.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,7 +39,34 @@ for a in "${args[@]}"; do exps+=("${FILES[$a]:-$a}"); done
 step() { printf '\n==> %s\n' "$*"; }
 
 step "Checking the Python environment"
-python -c "import fpcbench" 2>/dev/null || { echo "fpcbench is not installed: pip install -e '.[plot,netcdf]'"; exit 1; }
+# Use the project's virtualenv (made by scripts/setup-spack-env.sh) without
+# requiring it to be activated; VENV_DIR overrides, an active venv wins.
+VENV_DIR="${VENV_DIR:-$HERE/.venv}"
+if [ -z "${VIRTUAL_ENV:-}" ] && [ -x "$VENV_DIR/bin/python" ]; then
+  echo "Using $VENV_DIR (not activated; activating it for this script)."
+  # shellcheck disable=SC1091
+  . "$VENV_DIR/bin/activate"
+fi
+if ! python -c "import fpcbench" 2>/dev/null; then
+  echo "fpcbench is not installed in $(command -v python)."
+  echo "Run scripts/setup-spack-env.sh (it creates $VENV_DIR with LibPressio), or activate the venv you use."
+  exit 1
+fi
+# Optional extras (plots, netCDF fields). Installed with numpy pinned to the
+# version already there, so pip never replaces Spack's numpy (libpressio's
+# extension is compiled against it).
+missing=()
+python -c "import matplotlib" 2>/dev/null || missing+=(plot)
+python -c "import scipy" 2>/dev/null || missing+=(netcdf)
+if [ ${#missing[@]} -gt 0 ]; then
+  extras="$(IFS=,; echo "${missing[*]}")"
+  step "Installing extras [$extras] (numpy pinned to the installed version)"
+  constraints="$(mktemp)"
+  python -c "import numpy; print('numpy==' + numpy.__version__)" > "$constraints"
+  python -m pip install -q -c "$constraints" -e "$HERE[$extras]"
+  rm -f "$constraints"
+fi
+python -c "import numpy; print('numpy', numpy.__version__, 'from', numpy.__file__)"
 if python -c "import libpressio" 2>/dev/null; then
   python -c "import libpressio; print('LibPressio compressors:', ' '.join(libpressio.supported_compressors()))"
 else
@@ -47,8 +75,10 @@ fi
 if python -c "import libpressio, pytest" 2>/dev/null; then
   python -m pytest -q tests/test_pressio.py || { echo "LibPressio adapter tests failed; fix before running"; exit 1; }
 fi
-python -c "import matplotlib" 2>/dev/null || echo "WARNING: matplotlib missing, reports will have no plots (pip install -e '.[plot,netcdf]')"
-python -c "import scipy" 2>/dev/null || echo "WARNING: scipy missing, the xarray (netCDF) fields cannot be fetched (pip install -e '.[plot,netcdf]')"
+if grep -q "type: bsc" "${exps[@]}" && ! python -c "from fpcbench.backends import libbsc; libbsc.load()" 2>/dev/null; then
+  step "Building libbsc (needed by the bsc lossless backend)"
+  scripts/build-libbsc.sh
+fi
 step "Fetching and verifying dataset fields into $FPCBENCH_DATA"
 for cat in sdrbench xarray; do
   fpcbench data fetch --catalog "$cat" --for "${exps[@]}"

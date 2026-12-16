@@ -39,9 +39,18 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 step "Spack $SPACK_VERSION in $SPACK_ROOT"
-if [ ! -d "$SPACK_ROOT" ]; then
-  git clone -c feature.manyFiles=true --depth=2 --branch="$SPACK_VERSION" \
-    https://github.com/spack/spack.git "$SPACK_ROOT"
+if [ ! -f "$SPACK_ROOT/share/spack/setup-env.sh" ]; then
+  if [ -d "$SPACK_ROOT" ] && [ -n "$(ls -A "$SPACK_ROOT")" ]; then
+    # Directory exists without Spack in it, e.g. only a restored install
+    # tree (opt/spack) from a CI cache: check Spack out in place.
+    git -C "$SPACK_ROOT" init -q
+    git -C "$SPACK_ROOT" config feature.manyFiles true
+    git -C "$SPACK_ROOT" fetch -q --depth=2 https://github.com/spack/spack.git "refs/tags/$SPACK_VERSION"
+    git -C "$SPACK_ROOT" checkout -q FETCH_HEAD
+  else
+    git clone -c feature.manyFiles=true --depth=2 --branch="$SPACK_VERSION" \
+      https://github.com/spack/spack.git "$SPACK_ROOT"
+  fi
 fi
 # shellcheck disable=SC1091
 . "$SPACK_ROOT/share/spack/setup-env.sh"
@@ -80,7 +89,14 @@ if env_exists; then
   fi
 fi
 if ! env_exists; then
-  spack env create "$SPACK_ENV_NAME" "$HERE/spack/spack.yaml"
+  # Create from a copy with the overlay's path made absolute. (Spack would
+  # rewrite the relative path itself, but warns "No repo.yaml found in
+  # .../environments/<name>/repo/..." first, which is harmless but alarming.)
+  tmp_manifest="$(mktemp -d)/spack.yaml"
+  sed "s|^\(\s*fpcbench:\s*\)repo/spack_repo/fpcbench\s*\$|\1$HERE/spack/repo/spack_repo/fpcbench|" \
+    "$HERE/spack/spack.yaml" > "$tmp_manifest"
+  spack env create "$SPACK_ENV_NAME" "$tmp_manifest"
+  rm -r "$(dirname "$tmp_manifest")"
   echo "$src_sum" > "$(spack location -e "$SPACK_ENV_NAME")/.fpcbench-source-sha256"
 fi
 spack -e "$SPACK_ENV_NAME" repo list
@@ -91,9 +107,12 @@ spack -e "$SPACK_ENV_NAME" repo list
 # environment's spack.yaml and recorded in spack.lock.
 if [ "${SPACK_SYSTEM_TOOLS:-1}" = 1 ]; then
   spack -e "$SPACK_ENV_NAME" external find --not-buildable tar
+  # Only tools here, no libraries: an external xz, bzip2, zstd or curl
+  # can lack its headers (Debian/Ubuntu split them into -dev packages), and
+  # Spack's Python then silently builds without _lzma, _bz2 or _zstd.
   spack -e "$SPACK_ENV_NAME" external find \
     cmake gmake autoconf automake libtool m4 pkgconf perl gawk sed grep \
-    gzip xz bzip2 zstd diffutils findutils git curl
+    gzip diffutils findutils git
 fi
 spack -e "$SPACK_ENV_NAME" concretize -f
 spack -e "$SPACK_ENV_NAME" install -j "$JOBS" --fail-fast
@@ -105,8 +124,42 @@ step "Check the bindings with the environment's Python"
 "$VIEW/bin/python" "$HERE/scripts/check-libpressio.py"
 
 step "Virtualenv in $VENV_DIR (sees Spack's numpy and libpressio)"
-if [ ! -d "$VENV_DIR" ]; then
+# The venv must see the Spack *view's* site-packages, where libpressio and
+# numpy are linked in. --system-site-packages alone is not enough: venv
+# resolves the view's python symlink to the Python package's own store
+# prefix, whose site-packages has neither. So we add a .pth file that puts the
+# view's site-packages on sys.path.
+view_py_ver="$("$VIEW/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+# Replace a venv made from a different Python (or not a venv at all). It is
+# moved aside, not deleted.
+if [ -e "$VENV_DIR" ]; then
+  venv_py_ver="$("$VENV_DIR/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+  if [ "$venv_py_ver" != "$view_py_ver" ] || [ ! -f "$VENV_DIR/pyvenv.cfg" ]; then
+    old="$VENV_DIR.old-$(date +%Y%m%d-%H%M%S)"
+    echo "$VENV_DIR is not a Python $view_py_ver venv; moving it to $old (delete it when no longer needed)."
+    mv "$VENV_DIR" "$old"
+  fi
+fi
+if [ ! -e "$VENV_DIR" ]; then
   "$VIEW/bin/python" -m venv --system-site-packages "$VENV_DIR"
+fi
+venv_site="$("$VENV_DIR/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+: > "$venv_site/fpcbench-spack-view.pth"
+for d in "$VIEW/lib/python$view_py_ver/site-packages" "$VIEW/lib64/python$view_py_ver/site-packages"; do
+  if [ -d "$d" ]; then echo "$d" >> "$venv_site/fpcbench-spack-view.pth"; fi
+done
+# A numpy that pip put into the venv earlier would shadow Spack's (the .pth
+# entries come after the venv's own site-packages). Remove it.
+numpy_in_venv() {
+  "$VENV_DIR/bin/python" - <<'PY' 2>/dev/null
+import os, sys
+import numpy
+sys.exit(0 if os.path.abspath(numpy.__file__).startswith(sys.prefix + os.sep) else 1)
+PY
+}
+if numpy_in_venv; then
+  echo "Removing the venv's own numpy so Spack's is used."
+  "$VENV_DIR/bin/python" -m pip uninstall -y numpy
 fi
 if ! grep -q FPCBENCH_SPACK_ENV "$VENV_DIR/bin/activate"; then
   printf '\n# recorded by fpcbench provenance capture\nexport FPCBENCH_SPACK_ENV=%q\n' "$ENV_DIR" \
@@ -114,8 +167,16 @@ if ! grep -q FPCBENCH_SPACK_ENV "$VENV_DIR/bin/activate"; then
 fi
 "$VENV_DIR/bin/python" -m pip install --upgrade pip
 # numpy is already satisfied by Spack's build; pip must not replace it.
-"$VENV_DIR/bin/python" -m pip install -e "$HERE[dev]"
+# libpressio's extension was compiled against exactly that numpy.
+constraints="$(mktemp)"
+"$VIEW/bin/python" -c "import numpy; print('numpy==' + numpy.__version__)" > "$constraints"
+"$VENV_DIR/bin/python" -m pip install -c "$constraints" -e "$HERE[dev,plot,netcdf]"
+rm -f "$constraints"
 "$VENV_DIR/bin/python" -c "import numpy, libpressio, fpcbench; print('numpy', numpy.__version__, numpy.__file__)"
+if numpy_in_venv; then
+  echo "pip installed its own numpy into $VENV_DIR; libpressio needs Spack's. See README, Troubleshooting." >&2
+  exit 1
+fi
 
 step "Done"
 if ! grep -qs "share/spack/setup-env.sh" "$HOME/.bashrc"; then

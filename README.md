@@ -101,7 +101,7 @@ automatically.
    spack env create fpcbench spack/spack.yaml
    spack -e fpcbench external find --not-buildable tar
    spack -e fpcbench external find cmake gmake autoconf automake libtool m4 pkgconf \
-       perl gawk sed grep gzip xz bzip2 zstd diffutils findutils git curl
+       perl gawk sed grep gzip diffutils findutils git
    spack -e fpcbench concretize -f      # resolve versions; writes spack.lock
    spack -e fpcbench install -j $(nproc)
    ```
@@ -136,9 +136,13 @@ automatically.
 
    ```bash
    $VIEW/bin/python -m venv --system-site-packages .venv
+   # The venv only sees the Python package's own prefix, not the view, so
+   # point it at the view's site-packages explicitly:
+   PYV=$($VIEW/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+   echo "$VIEW/lib/python$PYV/site-packages" > .venv/lib/python$PYV/site-packages/fpcbench-spack-view.pth
    echo "export FPCBENCH_SPACK_ENV=$(spack location -e fpcbench)" >> .venv/bin/activate
    source .venv/bin/activate
-   pip install -e '.[dev]'
+   pip install -c <($VIEW/bin/python -c 'import numpy; print("numpy==" + numpy.__version__)') -e '.[dev,plot,netcdf]'
    python -c "import numpy; print(numpy.__file__)"   # must point into the Spack view
    ```
 
@@ -225,9 +229,17 @@ specs with different `cxxflags` make concretization fail.
   ```
 
 - `Warning: Error constructing repository '.../environments/fpcbench/repo/spack_repo/fpcbench': No repo.yaml found`
-  while creating the environment: harmless. Spack reads the overlay's relative
-  path once before rewriting it to an absolute one. `spack -e fpcbench repo list`
-  should then show the overlay under this checkout.
+  when you run `spack env create fpcbench spack/spack.yaml` by hand: harmless.
+  Spack reads the overlay's relative path once before rewriting it to an
+  absolute one. `spack -e fpcbench repo list` then shows the overlay under
+  this checkout. The setup script avoids the warning by passing an absolute
+  path.
+- `No module named '_bz2'` (or `_lzma`, `_zstd`) when importing libpressio:
+  Spack's Python was built against an external `bzip2`/`xz`/`zstd` without
+  headers. Don't list libraries in `external find` (the script no longer
+  does); remove them from the environment's `packages:` section with
+  `spack -e fpcbench config edit`, then `spack -e fpcbench concretize -f` and
+  `spack -e fpcbench install`.
 - `spack: command not found`: source `~/spack/share/spack/setup-env.sh` (and
   add it to `~/.bashrc`, see step 1).
 - `spack info libpressio` shows version 0.99.x only: run it in the
@@ -235,8 +247,13 @@ specs with different `cxxflags` make concretization fail.
   is registered by the environment, not globally.
 - An environment created from an older `spack.yaml` lacks the overlay. Rerun
   `scripts/setup-spack-env.sh`, or `spack env rm fpcbench` and create it again.
-- `ImportError: libpressio` in the venv: the venv was created from a different
-  Python. Recreate it from `$VIEW/bin/python`.
+- `ModuleNotFoundError: No module named 'libpressio'` in the venv, often
+  together with pip downloading its own numpy: the venv does not see the
+  Spack view's site-packages. `--system-site-packages` points at the Python
+  package's store prefix, not the view, so the setup script writes
+  `fpcbench-spack-view.pth` into the venv, removes a numpy that pip put into
+  the venv, and pins numpy to the view's version. Rerunning the script fixes
+  an existing `.venv`; by hand, see step 5.
 - A compressor variant fails to build: drop it from `spack/spack.yaml`, then
   run `spack -e fpcbench concretize -f` and `spack -e fpcbench install` again.
   Report persistent failures upstream at robertu94/libpressio.
