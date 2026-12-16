@@ -225,9 +225,11 @@ specs with different `cxxflags` make concretization fail.
   ```
 
 - `Warning: Error constructing repository '.../environments/fpcbench/repo/spack_repo/fpcbench': No repo.yaml found`
-  while creating the environment: harmless. Spack reads the overlay's relative
-  path once before rewriting it to an absolute one. `spack -e fpcbench repo list`
-  should then show the overlay under this checkout.
+  when you run `spack env create fpcbench spack/spack.yaml` by hand: harmless.
+  Spack reads the overlay's relative path once before rewriting it to an
+  absolute one. `spack -e fpcbench repo list` then shows the overlay under
+  this checkout. The setup script avoids the warning by passing an absolute
+  path.
 - `No module named '_bz2'` (or `_lzma`, `_zstd`) when importing libpressio:
   Spack's Python was built against an external `bzip2`/`xz`/`zstd` without
   headers. Don't list libraries in `external find` (the script no longer
@@ -241,8 +243,11 @@ specs with different `cxxflags` make concretization fail.
   is registered by the environment, not globally.
 - An environment created from an older `spack.yaml` lacks the overlay. Rerun
   `scripts/setup-spack-env.sh`, or `spack env rm fpcbench` and create it again.
-- `ImportError: libpressio` in the venv: the venv was created from a different
-  Python. Recreate it from `$VIEW/bin/python`.
+- `ModuleNotFoundError: No module named 'libpressio'` in the venv, often
+  together with pip downloading its own numpy: the venv was created from a
+  different Python or without `--system-site-packages`. The setup script now
+  checks this, moves such a venv to `.venv.old-<date>` and creates a new one.
+  By hand: `rm -rf .venv` and redo step 5.
 - A compressor variant fails to build: drop it from `spack/spack.yaml`, then
   run `spack -e fpcbench concretize -f` and `spack -e fpcbench install` again.
   Report persistent failures upstream at robertu94/libpressio.

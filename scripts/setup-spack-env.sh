@@ -80,7 +80,14 @@ if env_exists; then
   fi
 fi
 if ! env_exists; then
-  spack env create "$SPACK_ENV_NAME" "$HERE/spack/spack.yaml"
+  # Create from a copy with the overlay's path made absolute. (Spack would
+  # rewrite the relative path itself, but warns "No repo.yaml found in
+  # .../environments/<name>/repo/..." first, which is harmless but alarming.)
+  tmp_manifest="$(mktemp -d)/spack.yaml"
+  sed "s|^\(\s*fpcbench:\s*\)repo/spack_repo/fpcbench\s*\$|\1$HERE/spack/repo/spack_repo/fpcbench|" \
+    "$HERE/spack/spack.yaml" > "$tmp_manifest"
+  spack env create "$SPACK_ENV_NAME" "$tmp_manifest"
+  rm -r "$(dirname "$tmp_manifest")"
   echo "$src_sum" > "$(spack location -e "$SPACK_ENV_NAME")/.fpcbench-source-sha256"
 fi
 spack -e "$SPACK_ENV_NAME" repo list
@@ -108,7 +115,24 @@ step "Check the bindings with the environment's Python"
 "$VIEW/bin/python" "$HERE/scripts/check-libpressio.py"
 
 step "Virtualenv in $VENV_DIR (sees Spack's numpy and libpressio)"
-if [ ! -d "$VENV_DIR" ]; then
+# A usable venv imports libpressio and Spack's numpy (not a copy of numpy in
+# the venv itself). One made earlier from another Python, without
+# --system-site-packages, or before the Spack env was rebuilt fails this; it
+# is moved aside and replaced.
+venv_ok() {
+  "$VENV_DIR/bin/python" - <<'PY' 2>/dev/null
+import os, sys
+import libpressio, numpy
+sys.exit(os.path.abspath(numpy.__file__).startswith(sys.prefix + os.sep))
+PY
+}
+if [ -e "$VENV_DIR" ] && ! venv_ok; then
+  old="$VENV_DIR.old-$(date +%Y%m%d-%H%M%S)"
+  echo "$VENV_DIR does not see the Spack environment's libpressio and numpy;"
+  echo "moving it to $old and creating a new one. Delete $old when you no longer need it."
+  mv "$VENV_DIR" "$old"
+fi
+if [ ! -e "$VENV_DIR" ]; then
   "$VIEW/bin/python" -m venv --system-site-packages "$VENV_DIR"
 fi
 if ! grep -q FPCBENCH_SPACK_ENV "$VENV_DIR/bin/activate"; then
@@ -117,7 +141,11 @@ if ! grep -q FPCBENCH_SPACK_ENV "$VENV_DIR/bin/activate"; then
 fi
 "$VENV_DIR/bin/python" -m pip install --upgrade pip
 # numpy is already satisfied by Spack's build; pip must not replace it.
-"$VENV_DIR/bin/python" -m pip install -e "$HERE[dev]"
+# libpressio's extension was compiled against exactly that numpy.
+constraints="$(mktemp)"
+"$VIEW/bin/python" -c "import numpy; print('numpy==' + numpy.__version__)" > "$constraints"
+"$VENV_DIR/bin/python" -m pip install -c "$constraints" -e "$HERE[dev]"
+rm -f "$constraints"
 "$VENV_DIR/bin/python" -c "import numpy, libpressio, fpcbench; print('numpy', numpy.__version__, numpy.__file__)"
 
 step "Done"
