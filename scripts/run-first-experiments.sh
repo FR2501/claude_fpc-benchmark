@@ -4,7 +4,7 @@
 # report (CSV, Markdown summary, plots) per experiment.
 #
 # Usage: scripts/run-first-experiments.sh [EXPERIMENT ...]
-#   EXPERIMENT  e1, e2, e3, e4, e4x or a path to an experiment YAML
+#   EXPERIMENT  e1, e2, e3, e4, e4x, e5, e5x or a path to an experiment YAML
 #               (default: e4x e4 e1 e2 e3; e4x uses the small xarray fields)
 # Environment:
 #   FPCBENCH_DATA   data root                  (default: ./data)
@@ -36,6 +36,8 @@ declare -A FILES=(
   [e3]=experiments/e3-fixed-psnr.yaml
   [e4]=experiments/e4-prediction-sdrbench.yaml
   [e4x]=experiments/e4-prediction-xarray.yaml
+  [e5]=experiments/e5-interp-bsc.yaml
+  [e5x]=experiments/e5-interp-bsc-xarray.yaml
 )
 args=("$@")
 [ ${#args[@]} -eq 0 ] && args=(e4x e4 e1 e2 e3)

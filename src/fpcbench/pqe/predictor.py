@@ -43,13 +43,24 @@ class PaddedBuffer:
         sl = tuple(slice(o, o + n) for o, n in zip(self.origin, self.shape))
         return self.data[sl]
 
-    def gather(self, idx: tuple[np.ndarray, ...], offset: tuple[int, ...] = ()) -> np.ndarray:
+    @staticmethod
+    def _shift(idx, shifts) -> tuple:
+        # Point lists (arrays) and lattice waves (slices, at most one array) alike.
+        out = []
+        for i, sh in zip(idx, shifts):
+            if isinstance(i, slice):
+                out.append(slice(i.start + sh, i.stop + sh, i.step))
+            else:
+                out.append(i + sh)
+        return tuple(out)
+
+    def gather(self, idx: tuple, offset: tuple[int, ...] = ()) -> np.ndarray:
         if not offset:
             offset = (0,) * len(idx)
-        return self.data[tuple(i + (o + org) for i, o, org in zip(idx, offset, self.origin))]
+        return self.data[self._shift(idx, tuple(o + org for o, org in zip(offset, self.origin)))]
 
-    def scatter(self, idx: tuple[np.ndarray, ...], values: np.ndarray) -> None:
-        self.data[tuple(i + org for i, org in zip(idx, self.origin))] = values
+    def scatter(self, idx: tuple, values: np.ndarray) -> None:
+        self.data[self._shift(idx, self.origin)] = values
 
 
 class Predictor(Component, ABC):
@@ -112,7 +123,7 @@ class Lorenzo(Predictor):
         return tuple(off for off, _ in self._coeffs(ndim))
 
     def predict(self, recon: PaddedBuffer, wave: Wave, state: PredictorState) -> np.ndarray:
-        pred = np.zeros(wave.size, dtype=np.float64)
+        pred = np.zeros(wave.shape, dtype=np.float64)
         # Fixed summation order -> identical floating-point result on encode and decode.
         for off, w in self._coeffs(len(wave.idx)):
             pred += w * recon.gather(wave.idx, off).astype(np.float64)
@@ -128,4 +139,4 @@ class ZeroPredictor(Predictor):
         return ()
 
     def predict(self, recon: PaddedBuffer, wave: Wave, state: PredictorState) -> np.ndarray:
-        return np.zeros(wave.size, dtype=np.float64)
+        return np.zeros(wave.shape, dtype=np.float64)

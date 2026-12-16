@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Generic, TypeVar
+from typing import Any, Generic, Mapping, TypeVar
 
 import numpy as np
 
@@ -52,17 +52,42 @@ class Bitstream:
 class Wave:
     """A batch of points predicted only from points in earlier waves.
 
-    ``idx`` is a tuple of coordinate arrays (one per dimension), usable directly
-    as a NumPy fancy index. ``level`` lets bound policies vary by level
-    (e.g. interpolation level); traversals without levels use 0.
+    Two index forms:
+
+    * point list (default): ``idx`` is a tuple of equally long coordinate
+      arrays (one per dimension), a NumPy fancy index;
+    * lattice (``lattice=True``): each entry of ``idx`` is a ``slice`` with
+      explicit start/stop/step or a 1-D coordinate array, at most one array;
+      the wave is their outer product (a strided sub-grid, as in
+      interpolation traversals). ``x[idx]`` is then an N-d array of the
+      lattice's shape, and NumPy indexing (with one array among slices) has
+      exactly these outer-product semantics. Values, predictions and codes of
+      such a wave are N-d arrays; every consumer must treat them elementwise.
+
+    ``level`` lets bound policies vary by level (e.g. interpolation level);
+    traversals without levels use 0. ``meta`` carries traversal geometry that
+    a matching predictor needs (e.g. interpolation axis and stride).
     """
 
-    idx: tuple[np.ndarray, ...]
+    idx: tuple[Any, ...]
     level: int = 0
+    lattice: bool = False
+    meta: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        if not self.lattice:
+            return (int(self.idx[0].size) if self.idx else 0,)
+        return tuple(len(range(i.start, i.stop, i.step)) if isinstance(i, slice) else len(i) for i in self.idx)
 
     @property
     def size(self) -> int:
-        return int(self.idx[0].size) if self.idx else 0
+        if not self.lattice:
+            return int(self.idx[0].size) if self.idx else 0
+        n = 1
+        for k in self.shape:
+            n *= k
+        return n
 
 
 @dataclass(frozen=True)

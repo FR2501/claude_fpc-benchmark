@@ -1,0 +1,39 @@
+# E5 on the small xarray tutorial fields (no SDRBench download): a quick look
+# before the full run, same arms as e5-interp-bsc.yaml (see there). These
+# fields are int16-packed (see datasets/xarray.yaml): at tight bounds direct
+# quantization is nearly lossless on them, so read tight bounds with care.
+name: e5-interp-bsc-xarray
+description: SZ3-style interpolation predictor with BSC vs. SZ3/QoZ, xarray fields
+datasets:
+  - {ref: "xarray:ncep-air/air"}
+  - {ref: "xarray:era-interim/u"}
+  - {ref: "xarray:era-interim/z"}
+error_bounds:
+  - {mode: rel, value: [1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3, 3.0e-4, 1.0e-4, 1.0e-5]}
+repeats: 1
+timing_iterations: 1
+compressors:
+  - {name: sz3, pressio: {compressor_id: sz3}}
+  - {name: qoz, pressio: {compressor_id: qoz}}
+  - name: sz3-interp
+    pressio:
+      compressor_id: sz3
+      compressor_config:
+        sz3:algorithm_str: ALGO_INTERP
+        sz3:intrep_algo_str: INTERP_ALGO_CUBIC   # sic, LibPressio's spelling
+        sz3:interp_direction: 0
+        sz3:quant_bin_size: 65536
+  - {name: "interp | huffman+zstd", preset: pqe/interp-sz3-huffman-zstd}
+  - name: "interp | fixed+bsc"
+    preset: pqe/interp-sz3-huffman-zstd
+    override: {quantizer.bins: 16777216, coder.type: fixed, lossless.type: bsc}
+  - name: "interp raster | fixed+bsc"
+    preset: pqe/interp-sz3-huffman-zstd
+    override: {quantizer.bins: 16777216, coder.type: fixed, lossless.type: bsc, traversal.code_order: raster}
+  - name: "interp uniform | fixed+bsc"
+    preset: pqe/interp-sz3-huffman-zstd
+    override: {quantizer.bins: 16777216, coder.type: fixed, lossless.type: bsc, bound_policy.alpha: 1.0, bound_policy.beta: 1.0}
+  - name: "lorenzo | fixed+bsc"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bsc}}
+environment: {threads: 1}
+report: {reference: sz3, baseline: sz3-interp, candidate: "interp | huffman+zstd"}

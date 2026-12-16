@@ -16,6 +16,30 @@ class Traversal(Component, ABC):
     def waves(self, shape: tuple[int, ...]) -> Iterator[Wave]:
         """Yield waves covering every index exactly once."""
 
+    def stream_order(self, shape: tuple[int, ...]) -> np.ndarray | None:
+        """Order in which the codes go to the entropy coder, as flat raster
+        indices, or ``None`` for raster order (the default). Order-0 coders do
+        not care; context coders (zstd, BWT) do."""
+        return None
+
+    def visit_order(self, shape: tuple[int, ...]) -> np.ndarray:
+        """Flat raster indices of all points in wave order (C order inside a wave)."""
+        parts = []
+        for w in self.waves(shape):
+            if w.lattice:
+                grids = np.meshgrid(*[np.arange(i.start, i.stop, i.step) if isinstance(i, slice) else np.asarray(i)
+                                      for i in w.idx], indexing="ij", sparse=True)
+                parts.append(np.ravel_multi_index(tuple(grids), shape).ravel())
+            else:
+                parts.append(np.ravel_multi_index(w.idx, shape))
+        return np.concatenate(parts) if parts else np.zeros(0, dtype=np.int64)
+
+    def probe_extent(self, ndim: int) -> int:
+        """Per-dimension extent of the small shape PQLoop validates reads on
+        (once per ndim). Traversals whose schedule changes with size (e.g.
+        anchors past a stride) return enough to cover every case."""
+        return 6
+
     def wave_order(self, shape: tuple[int, ...]) -> np.ndarray:
         """Wave number of every point (for stencil validation)."""
         order = np.full(shape, -1, dtype=np.int64)
