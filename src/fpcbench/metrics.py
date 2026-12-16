@@ -62,3 +62,20 @@ def bound_violations(x: np.ndarray, y: np.ndarray, eb: ErrorBound, eb_abs: float
     same = (x64 == y64) | (np.isnan(x64) & np.isnan(y64))
     bad |= ~finite & ~same
     return int(np.count_nonzero(bad))
+
+
+#: compression ratio at or below which a lossless reconstruction is treated as "stored raw"
+PASSTHROUGH_MAX_CR = 1.05
+
+
+def passthrough_suspect(compression_ratio: float | None, max_abs_error: float | None, eb_abs: float | None) -> bool:
+    """True if a lossy run looks like the compressor stored the input instead of compressing it.
+
+    A bit-exact reconstruction (max error 0) under a non-zero bound together with a compression
+    ratio of about 1 is what MGARD-X does when its output would exceed the input: it copies the
+    raw data (``CR < 1.0 -> "Using uncompressed data instead"``). Such a run is valid in the
+    sense of the bound, but it is not a rate-distortion point of the lossy method.
+    """
+    if compression_ratio is None or max_abs_error is None or not eb_abs:
+        return False
+    return max_abs_error == 0 and compression_ratio <= PASSTHROUGH_MAX_CR
