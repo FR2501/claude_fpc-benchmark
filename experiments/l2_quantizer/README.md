@@ -28,3 +28,16 @@ bits than the SZ3-converted baseline at the same PSNR; BD-rate -12 % to -24 %.
 Gains vanish above ~3 bits/value. Bisection calibration of the plain
 uniform quantizer buys only 0-2 %, so the gain is the quantizer's, not the
 target conversion's.
+
+## Ablation: no prediction (`--predictor zero`)
+
+`results-zero-predictor/summary.md` repeats the run with the zero predictor
+(direct quantization of the values). RDOQ then gains almost nothing: BD-rate
++0.1 % to -2.3 % with the cap, and +2 % to +8 % without it. Its gain in the
+Lorenzo run therefore comes from peaked prediction residuals, where
+"toward zero" means "toward the prediction" and costs few bits.
+
+```
+python experiments/l2_quantizer/run.py --predictor zero --out experiments/l2_quantizer/results-zero-predictor
+python experiments/l2_quantizer/summarize.py experiments/l2_quantizer/results-zero-predictor
+```

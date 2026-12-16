@@ -84,9 +84,9 @@ METHODS = {
 }
 
 
-def runner(x: np.ndarray, qspec: dict):
+def runner(x: np.ndarray, qspec: dict, predictor: str = "lorenzo"):
     st = ErrorStats()
-    p = PQEPipeline({"quantizer": qspec}, hooks=[st])
+    p = PQEPipeline({"predictor": {"type": predictor}, "quantizer": qspec}, hooks=[st])
 
     def run(w: float) -> dict:
         t = time.perf_counter()
@@ -121,6 +121,7 @@ def main() -> None:
     ap.add_argument("--data-dir", type=Path, default=Path("data/xarray-tutorial"))
     ap.add_argument("--out", type=Path, default=Path(__file__).parent / "results")
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--predictor", default="lorenzo", help="lorenzo (default) or zero (direct quantization)")
     ap.add_argument("--only", help="run just this field (results go to OUT/<field>/)")
     ap.add_argument("--sdrbench", action="append", default=[], help="FILE:NXxNYxNZ raw little-endian float32")
     args = ap.parse_args()
@@ -136,7 +137,7 @@ def main() -> None:
         print(f"== {fname} {x.shape} range={vr:.4g}", flush=True)
         curves = {}
         for mname, q in METHODS.items():
-            run = runner(x, q)
+            run = runner(x, q, args.predictor)
             pts = []
             # RD sweep over the step, relative to the value range
             for rel_w in np.geomspace(2e-4, 0.2, 13):

@@ -88,3 +88,14 @@ def test_calibrate_hits_target_on_monotone_curve():
     _, mse, _, ev = calibrate(run, target, w0=1.0, rtol=1e-3)
     assert mse <= target and mse >= target * (1 - 1e-3)
     assert ev < 30
+
+
+def test_zero_predictor_roundtrip():
+    x = synthetic("smooth", (12, 13, 14), seed=3)
+    for q in ("linear", "rdoq"):
+        p = PQEPipeline({"predictor": {"type": "zero"}, "quantizer": {"type": q}})
+        y = p.decompress(p.compress(x, ErrorBound("abs", 1e-3)))
+        e = y.astype(np.float64) - x
+        if q == "linear":
+            assert np.abs(e).max() <= 1e-3
+        assert float((e * e).mean()) <= (2e-3) ** 2 / 3

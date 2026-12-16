@@ -1,6 +1,6 @@
-# L2 quantizer results
+# L2 quantizer results (results)
 
-Bits per value (Lorenzo + hyperplane + Huffman + zstd) at each PSNR target.
+Bits per value (hyperplane + Huffman + zstd; predictor per the directory) at each PSNR target.
 `saving` = rdoq-1-cap1-calibrated vs. linear-sz3conv. `maxerr x` = max abs error, rdoq-cap1 / linear-sz3conv.
 
 | field | target dB | linear-sz3conv | linear-calibrated | rdoq-1-calibrated | rdoq-0.5-calibrated | rdoq-1-cap1-calibrated | saving | maxerr x |

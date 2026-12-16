@@ -1,12 +1,16 @@
-"""Summarize results/<field>/{targets.csv,bd_rate.json} into results/summary.md."""
+"""Summarize RESULTS/<field>/{targets.csv,bd_rate.json} into RESULTS/summary.md.
+
+Usage: python summarize.py [RESULTS]   (default: results/, the Lorenzo run)
+"""
 
 import csv
 import json
+import sys
 from pathlib import Path
 
-root = Path(__file__).parent / "results"
-lines = ["# L2 quantizer results", "",
-         "Bits per value (Lorenzo + hyperplane + Huffman + zstd) at each PSNR target.",
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "results"
+lines = [f"# L2 quantizer results ({root.name})", "",
+         "Bits per value (hyperplane + Huffman + zstd; predictor per the directory) at each PSNR target.",
          "`saving` = rdoq-1-cap1-calibrated vs. linear-sz3conv. `maxerr x` = max abs error, rdoq-cap1 / linear-sz3conv.", "",
          "| field | target dB | linear-sz3conv | linear-calibrated | rdoq-1-calibrated | rdoq-0.5-calibrated | rdoq-1-cap1-calibrated | saving | maxerr x |",
          "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
