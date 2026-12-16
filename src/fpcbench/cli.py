@@ -24,6 +24,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="set OMP/OpenBLAS/MKL/numba thread counts to T (default: 1 when parallel, "
                         "library default when serial)")
     r.add_argument("--pin", action="store_true", help="pin each worker to one CPU (one per physical core)")
+    r.add_argument("--mem-limit", metavar="SIZE",
+                   help="memory budget for runs in flight when parallel: e.g. 24G, 512M, or a share of "
+                        "MemAvailable such as 80%% (default $FPCBENCH_MEM_LIMIT or 80%%)")
+    r.add_argument("--max-runs-per-worker", type=int, default=200, metavar="N",
+                   help="replace each worker after N runs, against slow leaks in compressors (0 = never; "
+                        "workers are also replaced when their memory grows by more than 1 GiB)")
     r.add_argument("--cache", choices=("full", "results", "off"), default="full",
                    help="reuse earlier runs from this store whose inputs, config, build and relevant code are "
                         "unchanged: 'full' (default) only when timings are comparable too (same machine and "
@@ -78,7 +84,8 @@ def main(argv: list[str] | None = None) -> int:
 
         text = args.experiment.read_text()
         exp = Experiment.from_yaml(text)
-        execution = Execution(workers=jobs, threads_per_worker=threads, pin=args.pin)
+        execution = Execution(workers=jobs, threads_per_worker=threads, pin=args.pin, mem_limit=args.mem_limit,
+                              max_runs_per_worker=args.max_runs_per_worker)
         with ProvenanceStore(args.db) as store:
             eid = run_experiment(
                 exp, store, spec_yaml=text, allow_dirty=args.allow_dirty, resume=args.resume,

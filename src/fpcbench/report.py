@@ -184,6 +184,12 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
                   "inputs, configs, builds and relevant code (`run_cache` table points to the computing run)"
                   + (f"; {no_t} of them without timings (computed on another machine or with other "
                      "execution settings)." if no_t else ".")]
+    peaks = [r for r in runs if r.get("mem:peak_rss_bytes")]
+    if peaks:
+        top = max(peaks, key=lambda r: r["mem:peak_rss_bytes"])
+        lines.append("")
+        lines.append(f"Largest measured run: {top['mem:peak_rss_bytes'] / 2**30:.2f} GiB peak memory "
+                     f"({top['compressor']} on {top['field']}, {top['eb_mode']}={top['eb_value']:g}).")
     errors = [r for r in runs if r["status"] == "error"]
     if errors:
         lines += ["", "## Errors (first line of each distinct message)", ""]

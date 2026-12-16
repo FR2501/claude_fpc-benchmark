@@ -353,9 +353,30 @@ fpcbench run exp.yaml --db r.sqlite -j 8 --pin --threads-per-worker 1
   before anything is imported, so multithreaded compressors do not
   oversubscribe the machine. `--pin` binds each worker to one CPU, one per
   physical core.
+- **Memory.** Runs are admitted only while their estimated peak memory fits a
+  budget (`--mem-limit 24G` or `--mem-limit 60%`; default 80% of
+  MemAvailable once the workers are up; `$FPCBENCH_MEM_LIMIT`). The estimate
+  starts at 128 bytes per field value (measured: the NumPy PQE reference uses
+  about 90 B/value while compressing, the error metrics about 57 B/value) and
+  is raised to what runs of the same compressor actually peaked at. Big fields
+  therefore run with fewer concurrent workers automatically. Each run's
+  worker gets a data-segment cap (`RLIMIT_DATA`, 2x the estimate or +512 MiB,
+  at most the budget), so a runaway run fails with a MemoryError in its own
+  process, is retried once with twice the reservation, and is otherwise
+  recorded as an error that `--resume` retries; a worker that dies is replaced
+  and only its run is affected. Per run: `mem:peak_rss_bytes`,
+  `mem:reserved_bytes`, `mem:worker_anon_bytes` (worker private memory before
+  the run) and `mem:retained_bytes` (what the run left behind). The run ends
+  with the largest run and any compressor whose runs leave memory behind.
+- **Leaks.** Workers are replaced after `--max-runs-per-worker` runs
+  (default 200) or once their private memory grew by 1 GiB, and use a fixed
+  glibc mmap threshold so large temporaries are returned to the OS.
+- Progress is `[done/total]` with the total fixed at the start; runs that are
+  already done (resume), reused from the cache or unavailable count as done
+  at once. The last line summarises computed / reused / already done.
 - Every run records how it was executed as metrics `exec:workers`,
-  `exec:threads_per_worker` (0 = library default) and `exec:cpu` (-1 = not
-  pinned); `fpcbench report` states them in the summary. Parallel timings
+  `exec:threads_per_worker` (0 = library default), `exec:cpu` (-1 = not
+  pinned) and `exec:concurrent` (runs in flight when it started); `fpcbench report` states them in the summary. Parallel timings
   share memory bandwidth, caches and boost clocks with the other workers, so
   for timing-critical experiments use `-j 1` or put `max_workers: 1` in the
   experiment YAML (not hashed; it caps `-j`).
