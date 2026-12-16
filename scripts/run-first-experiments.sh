@@ -49,6 +49,10 @@ if python -c "import libpressio, pytest" 2>/dev/null; then
 fi
 python -c "import matplotlib" 2>/dev/null || echo "WARNING: matplotlib missing, reports will have no plots (pip install -e '.[plot,netcdf]')"
 python -c "import scipy" 2>/dev/null || echo "WARNING: scipy missing, the xarray (netCDF) fields cannot be fetched (pip install -e '.[plot,netcdf]')"
+if grep -q "type: bsc" "${exps[@]}" && ! python -c "from fpcbench.backends import libbsc; libbsc.load()" 2>/dev/null; then
+  step "Building libbsc (needed by the bsc lossless backend)"
+  scripts/build-libbsc.sh
+fi
 step "Fetching and verifying dataset fields into $FPCBENCH_DATA"
 for cat in sdrbench xarray; do
   fpcbench data fetch --catalog "$cat" --for "${exps[@]}"

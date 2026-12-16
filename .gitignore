@@ -8,3 +8,4 @@ dist/
 .venv/
 /data/
 /results/
+/.local/

@@ -4,16 +4,22 @@
 # of the values themselves never runs out of codes) and differs only in
 #   predictor: zero (direct quantization, no decorrelation), Lorenzo order 1,
 #              Lorenzo order 2 -- all closed loop on reconstructed values;
-#   backend:   Huffman alone, Huffman + zstd, fixed-width codes + zstd.
+#   backend:   Huffman alone; Huffman + zstd (SZ-style); and fixed-width codes
+#              (32-bit little-endian, offset by 2^23; as in Richter & Schaefer,
+#              IEEE Access, for univariate series) into coders of increasing context
+#              length: gzip, zstd, bzip2 (BWT), BSC (BWT + QLFC, libbsc).
 # Bounds are value-range relative (rel), i.e. an abs bound of rel * (max - min)
 # per field, swept from loose to tight. stage:code_entropy_bits is the order-0
 # entropy of the codes, the coder-independent rate of each predictor.
 # Reading: if Lorenzo beats zero in every backend, prediction pays; if zero wins
-# only with zstd at loose bounds, the win comes from zstd's run/context
-# modelling of mostly-identical codes, not from the quantizer.
+# only with context-modelling coders at loose bounds, and more so the longer
+# their context (gzip < zstd < bzip2 < BSC), the coder is doing the
+# decorrelation that the predictor was meant to do. The time-series paper
+# found exactly that; E4 asks whether it carries over to multi-D grids.
+# BSC needs libbsc: scripts/build-libbsc.sh (the run script calls it).
 # (Interpolation predictors are not in the framework yet.)
 name: e4-prediction-sdrbench
-description: value of prediction under abs bounds, same linear quantizer, three backends
+description: value of prediction under abs bounds, same linear quantizer, six backends
 # Cropped to keep the pure-Python reference coder at a few seconds per run.
 datasets:
   - {ref: "sdrbench:Hurricane-ISABEL/Pf48", subset: [[0, 50], [0, 250], [0, 250]]}
@@ -34,19 +40,37 @@ compressors:
     pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: none}}
   - name: "zero | huffman+zstd"
     pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: zstd, level: 3}}
+  - name: "zero | fixed+gzip"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: gzip, level: 6}}
   - name: "zero | fixed+zstd"
     pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: zstd, level: 3}}
+  - name: "zero | fixed+bzip2"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bzip2, level: 9}}
+  - name: "zero | fixed+bsc"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bsc}}
   - name: "lorenzo | huffman"
     pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: none}}
   - name: "lorenzo | huffman+zstd"
     pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: zstd, level: 3}}
+  - name: "lorenzo | fixed+gzip"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: gzip, level: 6}}
   - name: "lorenzo | fixed+zstd"
     pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: zstd, level: 3}}
+  - name: "lorenzo | fixed+bzip2"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bzip2, level: 9}}
+  - name: "lorenzo | fixed+bsc"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bsc}}
   - name: "lorenzo2 | huffman"
     pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: none}}
   - name: "lorenzo2 | huffman+zstd"
     pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: zstd, level: 3}}
+  - name: "lorenzo2 | fixed+gzip"
+    pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: gzip, level: 6}}
   - name: "lorenzo2 | fixed+zstd"
     pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: zstd, level: 3}}
+  - name: "lorenzo2 | fixed+bzip2"
+    pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bzip2, level: 9}}
+  - name: "lorenzo2 | fixed+bsc"
+    pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bsc}}
 environment: {threads: 1}
 report: {series_sep: " | "}
