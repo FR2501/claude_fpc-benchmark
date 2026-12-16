@@ -17,6 +17,13 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--allow-dirty", action="store_true", help="run with uncommitted changes (diff is stored)")
     r.add_argument("--resume", metavar="EXPERIMENT_ID", help="continue an interrupted experiment")
     r.add_argument("--no-pip-freeze", action="store_true")
+    r.add_argument("--jobs", "-j", metavar="N",
+                   help="worker processes: N, 'auto' (physical cores) or 'all' (logical CPUs); "
+                        "default $FPCBENCH_JOBS or auto. 1 = serial, in-process (use for timing-critical runs)")
+    r.add_argument("--threads-per-worker", type=int, metavar="T",
+                   help="set OMP/OpenBLAS/MKL/numba thread counts to T (default: 1 when parallel, "
+                        "library default when serial)")
+    r.add_argument("--pin", action="store_true", help="pin each worker to one CPU (one per physical core)")
 
     m = sub.add_parser("merge", help="merge shard databases into one store")
     m.add_argument("target", type=Path)
@@ -47,15 +54,28 @@ def main(argv: list[str] | None = None) -> int:
 
     args = ap.parse_args(argv)
     if args.cmd == "run":
+        from fpcbench.parallel import Execution, default_workers, parse_jobs, worker_env
+
+        jobs = parse_jobs(args.jobs) if args.jobs is not None else default_workers()
+        threads = args.threads_per_worker
+        if threads is None and jobs > 1:
+            threads = 1
+        if jobs == 1 and threads is not None:
+            # Serial runs execute in this process: set the caps before NumPy and
+            # the compressors are imported.
+            import os
+
+            os.environ.update(worker_env(threads))
         from fpcbench.provenance import ProvenanceStore
         from fpcbench.runner import Experiment, run_experiment
 
         text = args.experiment.read_text()
         exp = Experiment.from_yaml(text)
+        execution = Execution(workers=jobs, threads_per_worker=threads, pin=args.pin)
         with ProvenanceStore(args.db) as store:
             eid = run_experiment(
                 exp, store, spec_yaml=text, allow_dirty=args.allow_dirty, resume=args.resume,
-                pip_freeze=not args.no_pip_freeze,
+                pip_freeze=not args.no_pip_freeze, execution=execution,
             )
         print(f"experiment {eid} -> {args.db}")
     elif args.cmd == "merge":

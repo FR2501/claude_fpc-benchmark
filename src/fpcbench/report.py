@@ -159,6 +159,19 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
     for r in runs:
         status[r["status"]] += 1
     lines.append("Runs by status: " + ", ".join(f"{k} {v}" for k, v in sorted(status.items())) + "")
+    modes = defaultdict(int)
+    for r in runs:
+        if "exec:workers" in r:
+            modes[(int(r["exec:workers"]), int(r.get("exec:threads_per_worker") or 0),
+                   int(r.get("exec:cpu", -1)) >= 0)] += 1
+    if modes:
+        desc = [f"{n} runs " + ("serial" if w == 1 else f"with {w} concurrent workers")
+                + (f", {t} thread(s) each" if t else "") + (", pinned" if p else "")
+                for (w, t, p), n in sorted(modes.items())]
+        lines.append("")
+        lines.append("Execution: " + "; ".join(desc) + "."
+                     + (" Timings of parallel runs share memory bandwidth and caches with other runs; "
+                        "rerun with `--jobs 1` for timing comparisons." if any(w > 1 for w, _, _ in modes) else ""))
     errors = [r for r in runs if r["status"] == "error"]
     if errors:
         lines += ["", "## Errors (first line of each distinct message)", ""]

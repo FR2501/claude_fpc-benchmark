@@ -10,6 +10,9 @@
 #   FPCBENCH_DATA   data root                  (default: ./data)
 #   RESULTS         output directory           (default: ./results)
 #   ALLOW_DIRTY=1   run with uncommitted changes (the diff is stored)
+#   FPCBENCH_JOBS   worker processes for `fpcbench run` (default: physical
+#                   cores; 1 = serial, for timing comparisons; "all" = every
+#                   logical CPU)
 #
 # Uses ./.venv (from scripts/setup-spack-env.sh, sees LibPressio) when it
 # exists, activated or not; VENV_DIR=... overrides. Installs the plot/netcdf
