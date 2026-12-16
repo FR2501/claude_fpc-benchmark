@@ -39,9 +39,18 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 step "Spack $SPACK_VERSION in $SPACK_ROOT"
-if [ ! -d "$SPACK_ROOT" ]; then
-  git clone -c feature.manyFiles=true --depth=2 --branch="$SPACK_VERSION" \
-    https://github.com/spack/spack.git "$SPACK_ROOT"
+if [ ! -f "$SPACK_ROOT/share/spack/setup-env.sh" ]; then
+  if [ -d "$SPACK_ROOT" ] && [ -n "$(ls -A "$SPACK_ROOT")" ]; then
+    # Directory exists without Spack in it, e.g. only a restored install
+    # tree (opt/spack) from a CI cache: check Spack out in place.
+    git -C "$SPACK_ROOT" init -q
+    git -C "$SPACK_ROOT" config feature.manyFiles true
+    git -C "$SPACK_ROOT" fetch -q --depth=2 https://github.com/spack/spack.git "refs/tags/$SPACK_VERSION"
+    git -C "$SPACK_ROOT" checkout -q FETCH_HEAD
+  else
+    git clone -c feature.manyFiles=true --depth=2 --branch="$SPACK_VERSION" \
+      https://github.com/spack/spack.git "$SPACK_ROOT"
+  fi
 fi
 # shellcheck disable=SC1091
 . "$SPACK_ROOT/share/spack/setup-env.sh"
