@@ -1,0 +1,30 @@
+# Small real fields from the xarray tutorial data (pydata/xarray-data), for
+# quick experiments and for machines that cannot reach SDRBench. Both are
+# netCDF-3 files with int16-packed variables: values are unpacked in float64
+# (scale_factor, add_offset) and stored as float32, so they sit on a grid
+# (0.01 K for air, ~0.0016 m/s for u). Bounds below half that grid step are
+# effectively lossless for direct quantization; keep that in mind at tight bounds.
+# Checksums in xarray.sha256 (archives pinned; field files recorded on first fetch).
+catalog: xarray
+schema_version: 1
+datasets:
+  ncep-air:
+    description: NCEP reanalysis 2 m air temperature, 4x daily 2013-2014, first 730 steps
+    archive: https://raw.githubusercontent.com/pydata/xarray-data/master/air_temperature.nc
+    archive_size_note: about 7.7 MB
+    format: netcdf3
+    dtype: float32
+    shape: [730, 25, 53]
+    fields:
+      air: {variable: air, index: [[0, 730], [0, 25], [0, 53]]}
+  era-interim:
+    description: ERA-Interim monthly means (2 months x 3 levels), 241 x 480 grid
+    archive: https://raw.githubusercontent.com/pydata/xarray-data/master/eraint_uvz.nc
+    archive_size_note: about 2 MB
+    format: netcdf3
+    dtype: float32
+    shape: [6, 241, 480]
+    fields:
+      u: {variable: u}
+      v: {variable: v}
+      z: {variable: z}

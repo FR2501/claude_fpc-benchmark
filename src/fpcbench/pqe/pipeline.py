@@ -110,6 +110,19 @@ class PQEPipeline:
         return v
 
     def compress(self, x: np.ndarray, eb: ErrorBound) -> Encoded:
+        return self._compress(x, eb)[0]
+
+    def compress_with_reconstruction(self, x: np.ndarray, eb: ErrorBound) -> tuple[Encoded, np.ndarray]:
+        """Compress and also return what :meth:`decompress` will produce, without
+        decoding (the closed loop already computed it). Used by bound searches,
+        where the pure-Python Huffman decoder would dominate the run time.
+        Falls back to a real decode when transforms are present."""
+        enc, recon = self._compress(x, eb)
+        if self.transforms:
+            return enc, self.decompress(enc)
+        return enc, recon
+
+    def _compress(self, x: np.ndarray, eb: ErrorBound) -> tuple[Encoded, np.ndarray]:
         x = np.asarray(x)
         if x.dtype not in (np.float32, np.float64):
             raise TypeError(f"PQEPipeline expects float32/float64, got {x.dtype}")
@@ -128,7 +141,8 @@ class PQEPipeline:
         body = self.lossless.compress(pack_sections(sections))
         sizes = {f"bytes:{k}": len(v) for k, v in sections.items()}
         sizes["bytes:header"] = len(header)
-        return Encoded(payload=header + body, shape=x.shape, dtype=x.dtype, sections=sizes)
+        enc = Encoded(payload=header + body, shape=x.shape, dtype=x.dtype, sections=sizes)
+        return enc, self.loop.last_reconstruction
 
     def decompress(self, enc: Encoded | bytes) -> np.ndarray:
         payload = enc.payload if isinstance(enc, Encoded) else enc

@@ -1,4 +1,4 @@
-"""Command line: ``fpcbench run``, ``fpcbench merge``, ``fpcbench list``."""
+"""Command line: ``fpcbench run | report | data | merge | list``."""
 
 from __future__ import annotations
 
@@ -24,6 +24,27 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("list", help="list registered components and presets")
 
+    rep = sub.add_parser("report", help="CSV, Markdown summary and plots for an experiment")
+    rep.add_argument("db", type=Path)
+    rep.add_argument("--experiment", "-e", required=True, help="experiment name (latest run) or id")
+    rep.add_argument("--out", "-o", type=Path, required=True)
+    rep.add_argument("--baseline", help="compressor name to compare against")
+    rep.add_argument("--candidate", help="compressor name compared to the baseline")
+
+    d = sub.add_parser("data", help="dataset catalog: list, fetch, verify")
+    dsub = d.add_subparsers(dest="data_cmd", required=True)
+    for name, hlp in (("list", "list catalog datasets and fields"), ("fetch", "download, extract, checksum"),
+                      ("verify", "check present files against recorded checksums")):
+        dp = dsub.add_parser(name, help=hlp)
+        dp.add_argument("--catalog", default="sdrbench")
+        dp.add_argument("--data-root", type=Path, help="default: $FPCBENCH_DATA or ./data")
+        if name == "fetch":
+            dp.add_argument("dataset", nargs="?", help="dataset name (or use --for)")
+            dp.add_argument("fields", nargs="*", help="field names (default: all)")
+            dp.add_argument("--for", dest="for_experiments", type=Path, nargs="+", metavar="EXPERIMENT",
+                            help="fetch every catalog field these experiment files reference")
+            dp.add_argument("--keep-archive", action="store_true")
+
     args = ap.parse_args(argv)
     if args.cmd == "run":
         from fpcbench.provenance import ProvenanceStore
@@ -43,6 +64,39 @@ def main(argv: list[str] | None = None) -> int:
         with ProvenanceStore(args.target) as store:
             for s in args.shards:
                 store.merge(s)
+    elif args.cmd == "report":
+        from fpcbench.report import report
+
+        for f in report(args.db, args.experiment, args.out, baseline=args.baseline, candidate=args.candidate):
+            print(f)
+    elif args.cmd == "data":
+        from fpcbench.catalog import Catalog
+
+        cat = Catalog.load(args.catalog)
+        if args.data_cmd == "list":
+            for ds, info in cat.datasets.items():
+                print(f"{ds}: {info['dtype']}{info['shape']}, {len(info['fields'])} fields, "
+                      f"archive {info.get('archive_size_note', '')}")
+                for e in cat.dataset_fields(ds):
+                    present = cat.path(e, args.data_root).exists()
+                    rec = "sha256 recorded" if cat.expected(e.relpath) else "no checksum yet"
+                    print(f"  {e.ref:<48} {'present' if present else 'missing':<8} {rec}")
+        elif args.data_cmd == "fetch":
+            if args.for_experiments:
+                wanted = refs_in_experiments(args.for_experiments, cat.name)
+            elif args.dataset:
+                wanted = {args.dataset: list(args.fields)}
+            else:
+                ap.error("data fetch needs a dataset or --for EXPERIMENT")
+            for ds, fields in wanted.items():
+                for p in cat.fetch(ds, fields or None, root=args.data_root, keep_archive=args.keep_archive):
+                    print(p)
+        else:
+            res = cat.verify(root=args.data_root)
+            bad = [k for k, v in res.items() if v in ("MISMATCH", "WRONG SIZE")]
+            if bad:
+                print(f"{len(bad)} file(s) failed: {', '.join(bad)}")
+                return 1
     elif args.cmd == "list":
         from fpcbench import registry
         from fpcbench.factory import PQE_PRESETS
@@ -51,6 +105,24 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{kind}: {', '.join(registry.names(kind)) or '-'}")
         print("presets:", ", ".join(sorted(PQE_PRESETS)))
     return 0
+
+
+def refs_in_experiments(paths: list[Path], catalog: str) -> dict[str, list[str]]:
+    """``{dataset: [field, ...]}`` for every ``ref: <catalog>:...`` in the files
+    (read as plain YAML, so this works before the data exists)."""
+    import yaml
+
+    out: dict[str, list[str]] = {}
+    for p in paths:
+        for d in (yaml.safe_load(p.read_text()) or {}).get("datasets", []):
+            ref = d.get("ref") if isinstance(d, dict) else None
+            if not ref or not ref.startswith(catalog + ":"):
+                continue
+            ds, field = ref.split(":", 1)[1].split("/", 1)
+            lst = out.setdefault(ds, [])
+            if field not in lst:
+                lst.append(field)
+    return out
 
 
 if __name__ == "__main__":

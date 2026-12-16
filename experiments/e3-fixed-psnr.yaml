@@ -1,0 +1,29 @@
+# E3: fixed-PSNR probe. No compressor here targets PSNR natively in its
+# quantizer; all bound the max abs error. Two ways to hit a PSNR target:
+#   convert: SZ3's closed-form PSNR -> abs bound (assumes errors uniform in
+#            [-eb, eb], i.e. MSE = eb^2/3), one shot, no feedback;
+#   search:  bisect the abs bound to the loosest one that still meets the
+#            target on this very field (FRaZ-style), 10-20 probes.
+# The bits saved by search over convert, and the PSNR overshoot of convert,
+# measure how far the uniform-error model is from reality per compressor and
+# bound. This is the baseline an L2-targeted quantizer has to beat.
+# Fields are cropped (subset) to keep the searches short.
+name: e3-fixed-psnr
+description: PSNR targets via SZ3-style conversion vs. per-field bound search
+datasets:
+  - {ref: "sdrbench:Hurricane-ISABEL/Pf48", subset: [[0, 50], [0, 250], [0, 250]]}
+  - {ref: "sdrbench:Hurricane-ISABEL/QVAPORf48", subset: [[0, 50], [0, 250], [0, 250]]}
+  - {ref: "sdrbench:Miranda/density", subset: [[0, 128], [0, 192], [0, 192]]}
+  - {ref: "sdrbench:CESM-ATM/TS"}
+targets:
+  - {metric: psnr, value: [40, 60, 80, 100], strategy: convert}
+  - {metric: psnr, value: [40, 60, 80, 100], strategy: search, tolerance_db: 0.05}
+repeats: 1
+timing_iterations: 1
+stage_stats: true
+compressors:
+  - {name: sz3, pressio: {compressor_id: sz3}}
+  - {name: zfp, pressio: {compressor_id: zfp}}
+  - {name: pqe-lorenzo, preset: pqe/lorenzo-linear-huffman-zstd}
+environment: {threads: 1}
+report: {}
