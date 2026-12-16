@@ -1,0 +1,98 @@
+# SDRBench catalog: archives, field files, dtypes and shapes.
+#
+# Source: https://sdrbench.github.io/datasets.html (site repo
+# sdrbench/sdrbench.github.io, _data/datasets.yml). Field file names and
+# shapes cross-checked against SDRBench's documented commands and against
+# OpenSDC-Bench's datasets/sdrbench-fields.json. Shapes are C order (slowest
+# dimension first), i.e. the reverse of the `-3 500 500 100` order the SZ and
+# ZFP command lines use. All files are little-endian raw binary.
+#
+# Checksums are NOT here: they live in sdrbench.sha256 next to this file
+# (sha256sum format, paths relative to the data root). `fpcbench data fetch`
+# records them on first download and verifies them on every later fetch and
+# every run that references a field.
+catalog: sdrbench
+schema_version: 1
+datasets:
+  Hurricane-ISABEL:
+    description: Hurricane Isabel (IEEE Vis 2004 contest), WRF time step 48, 13 fields + 7 log10 fields
+    archive: https://g-d0cd3f.fd635.8443.data.globus.org/raw-data/Hurricane-ISABEL/SDRBENCH-Hurricane-ISABEL-100x500x500.tar.gz
+    archive_size_note: about 1.25 GB
+    dtype: float32
+    shape: [100, 500, 500]
+    fields:
+      CLOUDf48: CLOUDf48.bin.f32
+      PRECIPf48: PRECIPf48.bin.f32
+      Pf48: Pf48.bin.f32
+      QCLOUDf48: QCLOUDf48.bin.f32
+      QGRAUPf48: QGRAUPf48.bin.f32
+      QICEf48: QICEf48.bin.f32
+      QRAINf48: QRAINf48.bin.f32
+      QSNOWf48: QSNOWf48.bin.f32
+      QVAPORf48: QVAPORf48.bin.f32
+      TCf48: TCf48.bin.f32
+      Uf48: Uf48.bin.f32
+      Vf48: Vf48.bin.f32
+      Wf48: Wf48.bin.f32
+      CLOUDf48.log10: CLOUDf48.log10.bin.f32
+      PRECIPf48.log10: PRECIPf48.log10.bin.f32
+      QCLOUDf48.log10: QCLOUDf48.log10.bin.f32
+      QGRAUPf48.log10: QGRAUPf48.log10.bin.f32
+      QICEf48.log10: QICEf48.log10.bin.f32
+      QRAINf48.log10: QRAINf48.log10.bin.f32
+      QSNOWf48.log10: QSNOWf48.log10.bin.f32
+
+  Miranda:
+    description: Miranda hydrodynamics (LLNL), small variant, double precision
+    archive: https://g-d0cd3f.fd635.8443.data.globus.org/raw-data/Miranda/SDRBENCH-Miranda-256x384x384.tar.gz
+    archive_size_note: about 1.87 GB
+    dtype: float64
+    shape: [256, 384, 384]
+    fields:
+      density: density.d64
+      diffusivity: diffusivity.d64
+      pressure: pressure.d64
+      velocityx: velocityx.d64
+      velocityy: velocityy.d64
+      velocityz: velocityz.d64
+      viscocity: viscocity.d64   # sic, as in SDRBench
+
+  CESM-ATM:
+    description: CESM-ATM 2D fields (Dataset1, raw), 1800 x 3600
+    archive: https://g-d0cd3f.fd635.8443.data.globus.org/raw-data/CESM-ATM/SDRBENCH-CESM-ATM-1800x3600.tar.gz
+    archive_size_note: about 1.47 GB
+    dtype: float32
+    shape: [1800, 3600]
+    fields:
+      CLDHGH: CLDHGH_1_1800_3600.f32
+      CLDLOW: CLDLOW_1_1800_3600.f32
+      CLDMED: CLDMED_1_1800_3600.f32
+      CLDTOT: CLDTOT_1_1800_3600.f32
+      FLDS: FLDS_1_1800_3600.f32
+      FLNS: FLNS_1_1800_3600.f32
+      FLUT: FLUT_1_1800_3600.f32
+      FREQSH: FREQSH_1_1800_3600.f32
+      FSDS: FSDS_1_1800_3600.f32
+      LHFLX: LHFLX_1_1800_3600.f32
+      PHIS: PHIS_1_1800_3600.f32
+      PRECT: PRECT_1_1800_3600.f32
+      PS: PS_1_1800_3600.f32
+      PSL: PSL_1_1800_3600.f32
+      QREFHT: QREFHT_1_1800_3600.f32
+      TMQ: TMQ_1_1800_3600.f32
+      TREFHT: TREFHT_1_1800_3600.f32
+      TS: TS_1_1800_3600.f32
+
+  NYX:
+    description: NYX cosmology (LBL), 512^3, 6 fields
+    archive: https://g-d0cd3f.fd635.8443.data.globus.org/raw-data/EXASKY/NYX/SDRBENCH-EXASKY-NYX-512x512x512.tar.gz
+    archive_size_note: about 2.7 GB
+    dtype: float32
+    shape: [512, 512, 512]
+    fields:
+      baryon_density: baryon_density.f32
+      dark_matter_density: dark_matter_density.f32
+      temperature: temperature.f32
+      velocity_x: velocity_x.f32
+      velocity_y: velocity_y.f32
+      velocity_z: velocity_z.f32

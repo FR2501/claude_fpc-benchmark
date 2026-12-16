@@ -1,0 +1,375 @@
+"""Reports from a provenance store: a flat CSV, a Markdown summary, and plots.
+
+``fpcbench report results.sqlite --experiment e1-rd-baseline --out results/e1``
+
+- ``runs.csv``: one row per run (field, compressor, bound, status, size,
+  every scalar metric, median timings excluding the warm-up iteration).
+- ``summary.md``: per-experiment tables (rate-distortion, PQE vs. baseline,
+  or fixed-PSNR strategy comparison, depending on what the experiment ran).
+- PNG plots when matplotlib is installed (``pip install -e '.[plot]'``).
+
+Every row carries ``experiment_id``, ``config_hash``, ``build_id`` and
+``field_sha256`` so a plotted point can be traced back to its provenance.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import statistics
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Iterable
+
+import yaml
+
+from fpcbench.provenance import ProvenanceStore
+
+#: Categorical slots in fixed order (validated palette, light surface).
+SERIES_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+TEXT = "#191919"
+TEXT2 = "#666666"
+GRID = "#e6e6e6"
+
+
+def latest_experiment(store: ProvenanceStore, name_or_id: str) -> dict[str, Any]:
+    rows = store.query(
+        "SELECT * FROM experiment WHERE experiment_id=? OR name=? ORDER BY started_at DESC LIMIT 1",
+        (name_or_id, name_or_id),
+    )
+    if not rows:
+        raise KeyError(f"no experiment named or with id {name_or_id!r}")
+    return dict(rows[0])
+
+
+def load_runs(store: ProvenanceStore, experiment_id: str) -> list[dict[str, Any]]:
+    runs = [
+        dict(r)
+        for r in store.query(
+            "SELECT r.*, f.name AS field, f.locator, f.shape, f.dtype, s.dataset, c.component, c.canonical_json "
+            "FROM run r JOIN field f ON f.sha256 = r.field_sha256 "
+            "LEFT JOIN source_file s ON s.sha256 = f.source_sha256 "
+            "JOIN config c ON c.config_hash = r.config_hash WHERE r.experiment_id=? "
+            "ORDER BY f.name, r.config_hash, r.eb_mode, r.eb_value, r.repeat",
+            (experiment_id,),
+        )
+    ]
+    by_id = {r["run_id"]: r for r in runs}
+    for m in store.query(
+        "SELECT m.run_id, m.name, m.value, m.value_json FROM metric m JOIN run r ON r.run_id = m.run_id "
+        "WHERE r.experiment_id=?",
+        (experiment_id,),
+    ):
+        r = by_id[m["run_id"]]
+        r[m["name"]] = m["value"] if m["value"] is not None else json.loads(m["value_json"])
+    samples: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
+    for t in store.query(
+        "SELECT t.run_id, t.phase, t.iteration, t.ns FROM timing t JOIN run r ON r.run_id = t.run_id "
+        "WHERE r.experiment_id=?",
+        (experiment_id,),
+    ):
+        samples[(t["run_id"], t["phase"])].append((t["iteration"], t["ns"]))
+    for (rid, phase), s in samples.items():
+        s.sort()
+        timed = [ns for it, ns in s if it > 0] or [ns for _, ns in s]
+        by_id[rid][f"time:{phase}_median_s"] = statistics.median(timed) / 1e9
+    for r in runs:
+        r.setdefault("info:compressor", _label(r))
+        r["compressor"] = r["info:compressor"]
+        if r.get("time:compress_median_s"):
+            mb = _field_nbytes(r) / 2**20
+            r["throughput:compress_MiBps"] = mb / r["time:compress_median_s"]
+            if r.get("time:decompress_median_s"):
+                r["throughput:decompress_MiBps"] = mb / r["time:decompress_median_s"]
+    return runs
+
+
+def _field_nbytes(r: dict[str, Any]) -> int:
+    n = math.prod(json.loads(r["shape"]))
+    return n * (8 if r["dtype"] == "float64" else 4)
+
+
+def _label(r: dict[str, Any]) -> str:
+    cfg = json.loads(r["canonical_json"])
+    if cfg.get("component") == "pressio":
+        return f"pressio:{cfg['compressor_id']}"
+    return "pqe:" + "-".join(cfg[s]["type"] for s in ("predictor", "quantizer", "coder", "lossless") if s in cfg)
+
+
+CSV_FIRST = [
+    "experiment_id", "field", "dataset", "compressor", "eb_mode", "eb_value", "eb_abs", "repeat", "status",
+    "compressed_bytes", "size:compression_ratio", "size:bit_rate", "error:psnr", "error:max_abs", "error:rmse",
+    "error:bound_violations", "time:compress_median_s", "time:decompress_median_s",
+]
+CSV_SKIP = {"canonical_json", "error", "search:trace", "shape"}
+
+
+def write_csv(runs: list[dict[str, Any]], path: Path) -> None:
+    keys: list[str] = list(CSV_FIRST)
+    for r in runs:
+        for k, v in r.items():
+            if k not in keys and k not in CSV_SKIP and not isinstance(v, (list, dict)):
+                keys.append(k)
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
+        w.writeheader()
+        for r in runs:
+            w.writerow({k: r.get(k) for k in keys})
+
+
+# --------------------------------------------------------------------- summaries
+
+
+def _ok(runs: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [r for r in runs if r["repeat"] == 0 and r["status"] in ("ok", "bound_violated", "target_missed")]
+
+
+def _fmt(v: Any, nd: int = 3) -> str:
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return "-"
+    if isinstance(v, float):
+        if math.isinf(v):
+            return "inf"
+        return f"{v:.{nd}g}" if abs(v) < 1e4 else f"{v:,.0f}"
+    return str(v)
+
+
+def _table(header: list[str], rows: list[list[Any]]) -> str:
+    out = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
+    out += ["| " + " | ".join(_fmt(c) for c in row) + " |" for row in rows]
+    return "\n".join(out)
+
+
+def compressor_order(runs: list[dict[str, Any]]) -> list[str]:
+    seen: list[str] = []
+    for r in runs:
+        if r["compressor"] not in seen:
+            seen.append(r["compressor"])
+    return seen
+
+
+def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, Any]) -> str:
+    lines = [f"# {exp['name']}", "", f"- experiment id: `{exp['experiment_id']}`",
+             f"- started {exp['started_at']}, finished {exp['finished_at'] or 'not finished'}",
+             f"- code: `{exp['code_id'][:12]}`, environment: `{exp['env_id'][:12]}`", ""]
+    status = defaultdict(int)
+    for r in runs:
+        status[r["status"]] += 1
+    lines.append("Runs by status: " + ", ".join(f"{k} {v}" for k, v in sorted(status.items())) + "")
+    errors = [r for r in runs if r["status"] == "error"]
+    if errors:
+        lines += ["", "## Errors (first line of each distinct message)", ""]
+        seen = set()
+        for r in errors:
+            msg = (r.get("error") or "").strip().splitlines()[-1:] or [""]
+            k = (r["compressor"], msg[0])
+            if k not in seen:
+                seen.add(k)
+                lines.append(f"- {r['compressor']}: `{msg[0][:200]}`")
+    ok = _ok(runs)
+    bound_runs = [r for r in ok if "/" not in r["eb_mode"]]
+    target_runs = [r for r in ok if "/" in r["eb_mode"]]
+    if bound_runs:
+        lines += ["", "## Rate-distortion", ""]
+        rows = [
+            [r["field"], r["compressor"], f"{r['eb_mode']}={r['eb_value']:g}", r["size:compression_ratio"],
+             r["size:bit_rate"], r["error:psnr"], r["error:max_abs"] / r["eb_abs"] if r["eb_abs"] > 0 else None,
+             r["error:bound_violations"], r.get("throughput:compress_MiBps"), r.get("throughput:decompress_MiBps")]
+            for r in bound_runs
+        ]
+        lines.append(_table(["field", "compressor", "bound", "CR", "bits/value", "PSNR dB", "max err / bound",
+                             "violations", "comp MiB/s", "decomp MiB/s"], rows))
+    base, cand = hints.get("baseline"), hints.get("candidate")
+    if base and cand and bound_runs:
+        lines += ["", f"## {cand} vs. {base}", "",
+                  "Size ratio > 1 means the candidate is larger. Same field, same requested bound.", ""]
+        lines.append(_table(["field", "bound", "size ratio", "PSNR diff dB", "cand. max err / bound",
+                             "base max err / bound"], [list(p) for p in pairs(bound_runs, base, cand)]))
+    if target_runs:
+        lines += ["", "## Fixed-PSNR targets", "",
+                  "`convert` passes SZ3's closed-form PSNR->abs bound; `search` bisects to the loosest bound "
+                  "meeting the target on this field. Overshoot = achieved - target PSNR. Saving = bits "
+                  "saved by search relative to convert.", ""]
+        rows = []
+        idx = {(r["field"], r["compressor"], r["eb_mode"], r["eb_value"]): r for r in target_runs}
+        for (f, c, mode, t), r in sorted(idx.items()):
+            if not mode.endswith("/convert"):
+                continue
+            s = idx.get((f, c, mode.replace("/convert", "/search"), t))
+            saving = 1 - s["size:bit_rate"] / r["size:bit_rate"] if s else None
+            rows.append([f, c, t, r["size:bit_rate"], r["target:achieved_minus_target"],
+                         s["size:bit_rate"] if s else None, s["target:achieved_minus_target"] if s else None,
+                         s["eb_abs"] / r["eb_abs"] if s else None, saving])
+        lines.append(_table(["field", "compressor", "target dB", "convert bits/value", "convert overshoot dB",
+                             "search bits/value", "search overshoot dB", "search bound / convert bound",
+                             "saving"], rows))
+    return "\n".join(lines) + "\n"
+
+
+def pairs(runs: list[dict[str, Any]], base: str, cand: str):
+    idx = {(r["field"], r["compressor"], r["eb_mode"], r["eb_value"]): r for r in runs}
+    for (f, c, mode, v), b in sorted(idx.items()):
+        if c != base:
+            continue
+        k = idx.get((f, cand, mode, v))
+        if k is None:
+            continue
+        yield (f, f"{mode}={v:g}", k["compressed_bytes"] / b["compressed_bytes"],
+               k["error:psnr"] - b["error:psnr"], k["error:max_abs"] / k["eb_abs"],
+               b["error:max_abs"] / b["eb_abs"])
+
+
+# --------------------------------------------------------------------- plots
+
+
+def _style(ax, xlabel: str, ylabel: str, title: str) -> None:
+    ax.set_xlabel(xlabel, color=TEXT2)
+    ax.set_ylabel(ylabel, color=TEXT2)
+    ax.set_title(title, color=TEXT, loc="left", fontsize=11)
+    ax.grid(True, color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color("#bbbbbb")
+    ax.tick_params(colors=TEXT2)
+
+
+def _plain_log(axis) -> None:
+    """Log scale with plain tick labels (2, 3, 4) instead of 2x10^0 for rates."""
+    from matplotlib.ticker import FuncFormatter, LogLocator
+
+    axis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+    axis.set_minor_locator(LogLocator(base=10, subs=tuple(range(1, 10))))
+    axis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    axis.set_minor_formatter(FuncFormatter(lambda v, _: ""))
+
+
+def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[Path]:
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return []
+    order = compressor_order(runs)
+    if len(order) > len(SERIES_COLORS):
+        raise ValueError(f"{len(order)} compressors; split the plot (at most {len(SERIES_COLORS)} series)")
+    color = {c: SERIES_COLORS[i] for i, c in enumerate(order)}
+    written = []
+    ok = _ok(runs)
+    bound_runs = [r for r in ok if "/" not in r["eb_mode"]]
+    fields = sorted({r["field"] for r in ok})
+
+    if bound_runs:
+        n = len(fields)
+        cols = min(3, n)
+        nrows = math.ceil(n / cols)
+        fig, axes = plt.subplots(nrows, cols, figsize=(4.6 * cols, 3.6 * nrows), squeeze=False)
+        for ax, f in zip(axes.flat, fields):
+            for c in order:
+                pts = sorted((r["size:bit_rate"], r["error:psnr"]) for r in bound_runs
+                             if r["field"] == f and r["compressor"] == c and math.isfinite(r["error:psnr"]))
+                if pts:
+                    ax.plot(*zip(*pts), color=color[c], linewidth=2, marker="o", markersize=4, label=c)
+            _style(ax, "bits per value", "PSNR (dB)", f)
+            ax.set_xscale("log")
+            _plain_log(ax.xaxis)
+        for ax in list(axes.flat)[n:]:
+            ax.set_visible(False)
+        handles, labels = axes.flat[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="lower center", ncol=min(4, len(labels)), frameon=False)
+        fig.suptitle("Rate-distortion (higher and further left is better)", color=TEXT, x=0.01, ha="left")
+        fig.tight_layout(rect=(0, 0.06 + 0.02 * (len(labels) > 4), 1, 0.96))
+        p = out / "rate_distortion.png"
+        fig.savefig(p, dpi=150, facecolor="white")
+        plt.close(fig)
+        written.append(p)
+
+    base, cand = hints.get("baseline"), hints.get("candidate")
+    if base and cand and bound_runs:
+        fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.8))
+        for i, f in enumerate(fields):
+            pts = []
+            for r in bound_runs:
+                if r["field"] == f and r["compressor"] == base:
+                    k = next((k for k in bound_runs if k["field"] == f and k["compressor"] == cand
+                              and k["eb_mode"] == r["eb_mode"] and k["eb_value"] == r["eb_value"]), None)
+                    if k:
+                        pts.append((r["eb_value"], k["compressed_bytes"] / r["compressed_bytes"],
+                                    k["error:psnr"] - r["error:psnr"]))
+            if not pts:
+                continue
+            pts.sort()
+            col = SERIES_COLORS[i % len(SERIES_COLORS)]
+            a1.plot([p[0] for p in pts], [p[1] for p in pts], color=col, linewidth=2, marker="o", markersize=4, label=f)
+            a2.plot([p[0] for p in pts], [p[2] for p in pts], color=col, linewidth=2, marker="o", markersize=4, label=f)
+        a1.axhline(1.0, color=TEXT2, linewidth=1, linestyle="--")
+        a2.axhline(0.0, color=TEXT2, linewidth=1, linestyle="--")
+        for a, yl, t in ((a1, "size ratio (candidate / baseline)", "Compressed size"),
+                         (a2, "PSNR difference (dB)", "Quality")):
+            _style(a, "requested bound", yl, t)
+            a.set_xscale("log")
+        a1.legend(frameon=False, fontsize=8)
+        fig.suptitle(f"{cand} vs. {base}", color=TEXT, x=0.01, ha="left")
+        fig.tight_layout(rect=(0, 0, 1, 0.94))
+        p = out / "candidate_vs_baseline.png"
+        fig.savefig(p, dpi=150, facecolor="white")
+        plt.close(fig)
+        written.append(p)
+
+    target_runs = [r for r in ok if "/" in r["eb_mode"]]
+    if target_runs:
+        fig, (a1, a2) = plt.subplots(1, 2, figsize=(10.5, 4))
+        for c in order:
+            for strat, ls in (("convert", "--"), ("search", "-")):
+                rs = [r for r in target_runs if r["compressor"] == c and r["eb_mode"].endswith("/" + strat)]
+                if not rs:
+                    continue
+                by_t = defaultdict(list)
+                for r in rs:
+                    by_t[r["eb_value"]].append(r)
+                ts = sorted(by_t)
+                # geometric mean over fields of bits/value; mean overshoot
+                br = [math.exp(statistics.fmean(math.log(r["size:bit_rate"]) for r in by_t[t])) for t in ts]
+                ov = [statistics.fmean(r["target:achieved_minus_target"] for r in by_t[t]) for t in ts]
+                kw = dict(color=color[c], linestyle=ls, linewidth=2, marker="o", markersize=4, label=f"{c} ({strat})")
+                a1.plot(ts, br, **kw)
+                a2.plot(ts, ov, **kw)
+        _style(a1, "target PSNR (dB)", "bits per value (geo. mean over fields)", "Rate at a fixed PSNR")
+        a1.set_yscale("log")
+        _plain_log(a1.yaxis)
+        _style(a2, "target PSNR (dB)", "achieved - target (dB)", "Overshoot")
+        a2.axhline(0.0, color=TEXT2, linewidth=1)
+        handles, labels = a1.get_legend_handles_labels()
+        fig.legend(handles, labels, loc="lower center", ncol=min(4, len(labels)), frameon=False, fontsize=8)
+        fig.suptitle("Fixed-PSNR: SZ3-style conversion (dashed) vs. bound search (solid)", color=TEXT, x=0.01, ha="left")
+        fig.tight_layout(rect=(0, 0.08 + 0.04 * (len(labels) > 4), 1, 0.93))
+        p = out / "fixed_psnr.png"
+        fig.savefig(p, dpi=150, facecolor="white")
+        plt.close(fig)
+        written.append(p)
+    return written
+
+
+def report(db: Path, experiment: str, out: Path, *, baseline: str | None = None, candidate: str | None = None) -> list[Path]:
+    out.mkdir(parents=True, exist_ok=True)
+    with ProvenanceStore(db) as store:
+        exp = latest_experiment(store, experiment)
+        runs = load_runs(store, exp["experiment_id"])
+    try:
+        spec = yaml.safe_load(exp["spec_yaml"]) or {}
+    except yaml.YAMLError:
+        spec = {}
+    hints = dict(spec.get("report") or {})
+    if baseline:
+        hints["baseline"] = baseline
+    if candidate:
+        hints["candidate"] = candidate
+    files = [out / "runs.csv", out / "summary.md"]
+    write_csv(runs, files[0])
+    files[1].write_text(summarize(exp, runs, hints))
+    files += plot(runs, out, hints)
+    return files

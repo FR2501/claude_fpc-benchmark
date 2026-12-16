@@ -1,0 +1,32 @@
+# E1: rate-distortion baseline of the LibPressio compressors on SDRBench fields,
+# with our native Lorenzo pipeline as a reference point.
+# Question: where do the external compressors sit relative to each other and
+# to a plain closed-loop Lorenzo + linear quantizer + Huffman + zstd pipeline?
+name: e1-rd-baseline
+description: LibPressio compressors vs. native PQE Lorenzo, value-range-relative bounds
+datasets:
+  - {ref: "sdrbench:Hurricane-ISABEL/Pf48"}
+  - {ref: "sdrbench:Hurricane-ISABEL/TCf48"}
+  - {ref: "sdrbench:Hurricane-ISABEL/QVAPORf48"}
+  - {ref: "sdrbench:Hurricane-ISABEL/Uf48"}
+  - {ref: "sdrbench:Miranda/density"}
+  - {ref: "sdrbench:Miranda/pressure"}
+  - {ref: "sdrbench:Miranda/velocityx"}
+  - {ref: "sdrbench:CESM-ATM/CLDHGH"}
+  - {ref: "sdrbench:CESM-ATM/FLDS"}
+  - {ref: "sdrbench:CESM-ATM/TS"}
+error_bounds:
+  - {mode: rel, value: [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6]}
+repeats: 1
+timing_iterations: 1     # plus one warm-up; raise for timing studies
+compressors:
+  - {name: sz3, pressio: {compressor_id: sz3}}
+  - {name: qoz, pressio: {compressor_id: qoz}}
+  - {name: zfp, pressio: {compressor_id: zfp}}
+  - {name: mgard, pressio: {compressor_id: mgard}}
+  - {name: szx, pressio: {compressor_id: szx}}
+  - {name: pqe-lorenzo, preset: pqe/lorenzo-linear-huffman-zstd}
+# fpzip and bit_grooming take precision knobs (fpzip:prec, bit_grooming:n_sig_digits)
+# instead of an abs bound, so they need a native-option sweep axis (not yet built).
+environment: {threads: 1}
+report: {}
