@@ -170,7 +170,7 @@ fi
 # libpressio's extension was compiled against exactly that numpy.
 constraints="$(mktemp)"
 "$VIEW/bin/python" -c "import numpy; print('numpy==' + numpy.__version__)" > "$constraints"
-"$VENV_DIR/bin/python" -m pip install -c "$constraints" -e "$HERE[dev]"
+"$VENV_DIR/bin/python" -m pip install -c "$constraints" -e "$HERE[dev,plot,netcdf]"
 rm -f "$constraints"
 "$VENV_DIR/bin/python" -c "import numpy, libpressio, fpcbench; print('numpy', numpy.__version__, numpy.__file__)"
 if numpy_in_venv; then

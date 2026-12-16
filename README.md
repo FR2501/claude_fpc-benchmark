@@ -142,7 +142,7 @@ automatically.
    echo "$VIEW/lib/python$PYV/site-packages" > .venv/lib/python$PYV/site-packages/fpcbench-spack-view.pth
    echo "export FPCBENCH_SPACK_ENV=$(spack location -e fpcbench)" >> .venv/bin/activate
    source .venv/bin/activate
-   pip install -c <($VIEW/bin/python -c 'import numpy; print("numpy==" + numpy.__version__)') -e '.[dev]'
+   pip install -c <($VIEW/bin/python -c 'import numpy; print("numpy==" + numpy.__version__)') -e '.[dev,plot,netcdf]'
    python -c "import numpy; print(numpy.__file__)"   # must point into the Spack view
    ```
 
