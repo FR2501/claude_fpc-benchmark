@@ -36,6 +36,9 @@ TABLES = (
     "run",
     "timing",
     "metric",
+    "cache_key",
+    "code_fingerprint",
+    "run_cache",
 )
 
 
@@ -291,6 +294,7 @@ class ProvenanceStore:
             for (old_id,) in old:
                 self.conn.execute("DELETE FROM timing WHERE run_id=?", (old_id,))
                 self.conn.execute("DELETE FROM metric WHERE run_id=?", (old_id,))
+                self.conn.execute("DELETE FROM run_cache WHERE run_id=?", (old_id,))
                 self.conn.execute("DELETE FROM run WHERE run_id=?", (old_id,))
             self.conn.execute(
                 "INSERT INTO run (run_id, experiment_id, field_sha256, config_hash, build_id, scope, "
@@ -320,6 +324,65 @@ class ProvenanceStore:
                     )
         return rid
 
+    # ----------------------------------------------------------------- result cache
+    def add_cache_key(self, key: Mapping[str, Any]) -> str:
+        h = config_hash(key)
+        self._insert_ignore("cache_key", {"key_hash": h, "kind": key["kind"], "canonical_json": canonical_json(key)})
+        return h
+
+    def add_code_fingerprint(self, fp: Mapping[str, Any]) -> str:
+        h = config_hash(fp)
+        self._insert_ignore("code_fingerprint", {"fingerprint": h, "scope": fp["scope"],
+                                                 "files": json.dumps(fp["files"], sort_keys=True)})
+        return h
+
+    def record_run_cache(self, run_id: str, *, result_key: str, timing_key: str, code_fingerprint: str,
+                         source_run_id: str | None = None, timings_reused: bool | None = None) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO run_cache (run_id, result_key, timing_key, code_fingerprint, source_run_id, "
+            "timings_reused, reused_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (run_id, result_key, timing_key, code_fingerprint, source_run_id,
+             None if timings_reused is None else int(timings_reused),
+             utcnow() if source_run_id is not None else None),
+        )
+
+    def find_cached_run(self, result_key: str, timing_key: str, *, require_timing: bool,
+                        exclude_experiment: str | None = None) -> tuple[str, bool] | None:
+        """``(run_id, timing key matches)`` of an ok run that was *computed*
+        (not itself reused) under ``result_key``; prefers a timing match, then
+        the most recent."""
+        row = self.conn.execute(
+            "SELECT rc.run_id, rc.timing_key = ? AS tmatch FROM run_cache rc JOIN run r ON r.run_id = rc.run_id "
+            "WHERE rc.result_key = ? AND rc.source_run_id IS NULL AND r.status = 'ok' "
+            "AND r.experiment_id != ? " + ("AND rc.timing_key = ? " if require_timing else "")
+            + "ORDER BY tmatch DESC, r.started_at DESC LIMIT 1",
+            (timing_key, result_key, exclude_experiment or "", *((timing_key,) if require_timing else ())),
+        ).fetchone()
+        return (row[0], bool(row[1])) if row else None
+
+    def reuse_run(self, source_run_id: str, *, experiment_id: str, copy_timings: bool,
+                  result_key: str, timing_key: str, code_fingerprint: str) -> str:
+        """Copy a computed run into ``experiment_id`` (same field, config, build,
+        bound, repeat; all metrics; timings only if ``copy_timings``) and record
+        where it came from."""
+        rid = str(uuid.uuid4())
+        cols = ("field_sha256, config_hash, build_id, scope, stage_pos, eb_mode, eb_value, eb_abs, repeat, "
+                "status, error, compressed_bytes, compressed_sha256, output_sha256, started_at")
+        with self.transaction():
+            self.conn.execute(
+                f"INSERT INTO run (run_id, experiment_id, {cols}) SELECT ?, ?, {cols} FROM run WHERE run_id = ?",
+                (rid, experiment_id, source_run_id),
+            )
+            self.conn.execute("INSERT INTO metric (run_id, name, value, value_json) "
+                              "SELECT ?, name, value, value_json FROM metric WHERE run_id = ?", (rid, source_run_id))
+            if copy_timings:
+                self.conn.execute("INSERT INTO timing (run_id, phase, iteration, ns) "
+                                  "SELECT ?, phase, iteration, ns FROM timing WHERE run_id = ?", (rid, source_run_id))
+            self.record_run_cache(rid, result_key=result_key, timing_key=timing_key,
+                                  code_fingerprint=code_fingerprint, source_run_id=source_run_id,
+                                  timings_reused=copy_timings)
+        return rid
+
     # ----------------------------------------------------------------- shards
     def merge(self, other: str | Path) -> None:
         """Copy every row of another store into this one (idempotent)."""
@@ -329,8 +392,10 @@ class ProvenanceStore:
             if row is None or row[0] != SCHEMA_VERSION:
                 raise RuntimeError(f"{other}: schema version mismatch")
             with self.transaction():
+                present = {r[0] for r in self.conn.execute("SELECT name FROM shard.sqlite_master WHERE type='table'")}
                 for t in TABLES:
-                    self.conn.execute(f"INSERT OR IGNORE INTO main.{t} SELECT * FROM shard.{t}")
+                    if t in present:  # shards written before the cache tables existed lack them
+                        self.conn.execute(f"INSERT OR IGNORE INTO main.{t} SELECT * FROM shard.{t}")
         finally:
             self.conn.execute("DETACH DATABASE shard")
 

@@ -41,6 +41,7 @@ from fpcbench.factory import make_compressor, resolve_compressor_spec
 from fpcbench.hashing import config_hash, sha256_array, sha256_bytes
 from fpcbench.metrics import bound_violations, error_metrics, size_metrics
 from fpcbench.parallel import Execution, available_cpus, patched_environ, physical_core_cpus, worker_env
+from fpcbench.provenance import cache as rcache
 from fpcbench.provenance import (
     ProvenanceStore,
     build_for,
@@ -222,6 +223,7 @@ class _Task:
     vrange: float
     key: dict[str, Any]
     label: str
+    cache: tuple[str, str, str] | None = None  # (result key, timing key, code fingerprint) hashes
 
 
 @dataclass(frozen=True)
@@ -382,6 +384,7 @@ def run_experiment(
     pip_freeze: bool = True,
     execution: Execution | None = None,
     scratch_dir: str | Path | None = None,
+    cache: rcache.CacheMode = "full",
     log=print,
 ) -> str:
     """Run (or resume) an experiment and return its id.
@@ -391,7 +394,15 @@ def run_experiment(
     do not depend on it; each run records it as ``exec:*`` metrics. Parallel
     runs map fields from ``.npy`` copies in ``scratch_dir`` (default: next to
     the store, removed afterwards).
+
+    ``cache`` (see :mod:`fpcbench.provenance.cache`): ``full`` reuses an earlier
+    computed run of any experiment in this store when its result key *and*
+    timing key match; ``results`` also reuses runs whose timings are not
+    comparable (other machine or execution settings), without their timings;
+    ``off`` recomputes everything.
     """
+    if cache not in rcache.CACHE_MODES:
+        raise ValueError(f"cache must be one of {rcache.CACHE_MODES}, got {cache!r}")
     execution = execution or Execution()
     if exp.max_workers is not None and execution.workers > exp.max_workers:
         log(f"experiment caps workers at {exp.max_workers} (requested {execution.workers})")
@@ -426,6 +437,9 @@ def run_experiment(
         for t in ts.targets():
             axes.append((ts.eb_mode, t, None, ts))
 
+    cctx = (rcache.make_context(cache, env, execution, exp.timing_iterations, exp.warmup)
+            if cache != "off" else None)
+    n_reused = 0
     pool = _Pool(exp, store, execution, scratch_dir, log) if execution.parallel else None
     try:
         for ds in exp.datasets:
@@ -455,6 +469,13 @@ def run_experiment(
                     continue
                 chash = store.add_compressor_config(comp)
                 build_id = store.add_build(build_for(comp))
+                fp_hash = None
+                if cctx is not None:
+                    fp = rcache.code_fingerprint(comp)
+                    if fp is None:
+                        log(f"{ds.name} {comp.name}: source of a component not found; not cached")
+                    else:
+                        fp_hash = store.add_code_fingerprint(fp)
                 tasks = []
                 for eb_mode, eb_value, eb, ts in axes:
                     for rep in range(exp.repeats):
@@ -464,10 +485,24 @@ def run_experiment(
                         )
                         if store.has_ok_run(**key):
                             continue
+                        label = f"{ds.name} {comp.name} {eb_mode}={eb_value:g} rep={rep}"
+                        ckeys = None
+                        if fp_hash is not None:
+                            ckeys = _cache_keys(store, cctx, fp_hash, key, ts, exp.stage_stats)
+                            hit = store.find_cached_run(ckeys[0], ckeys[1], require_timing=cache == "full",
+                                                        exclude_experiment=exp_id)
+                            if hit is not None:
+                                src_id, tmatch = hit
+                                store.reuse_run(src_id, experiment_id=exp_id, copy_timings=tmatch,
+                                                result_key=ckeys[0], timing_key=ckeys[1],
+                                                code_fingerprint=fp_hash)
+                                n_reused += 1
+                                log(f"{label}: reused run {src_id[:8]}"
+                                    + ("" if tmatch else " (results only, timings not comparable)"))
+                                continue
                         tasks.append(_Task(
                             field=fsha, comp=ci, eb_mode=eb_mode, eb_value=eb_value, eb=eb, ts=ts, rep=rep,
-                            vrange=vrange, key=key,
-                            label=f"{ds.name} {comp.name} {eb_mode}={eb_value:g} rep={rep}",
+                            vrange=vrange, key=key, label=label, cache=ckeys,
                         ))
                 if not tasks:
                     continue
@@ -483,7 +518,7 @@ def run_experiment(
                           "exec:cpu": -1}
                 for task in tasks:
                     row, msg = _execute(task, x, comp, stats_comp, ctx, serial)
-                    store.add_run(**row)
+                    _record(store, task, row)
                     log(msg)
             del x
         if pool is not None:
@@ -491,8 +526,33 @@ def run_experiment(
     finally:
         if pool is not None:
             pool.close()
+    if n_reused:
+        log(f"{n_reused} run(s) reused from earlier experiments (--no-cache to recompute)")
     store.finish_experiment(exp_id)
     return exp_id
+
+
+def _cache_keys(store: ProvenanceStore, cctx: rcache.CacheContext, fp_hash: str, key: dict[str, Any],
+                ts: TargetSweep | None, stage_stats: bool) -> tuple[str, str, str]:
+    rkey = rcache.result_key(
+        ctx=cctx, code_fp=fp_hash, field_sha256=key["field_sha256"], config_hash_=key["config_hash"],
+        build_id=key["build_id"], scope=key["scope"], stage_pos=key.get("stage_pos", -1),
+        eb_mode=key["eb_mode"], eb_value=key["eb_value"], repeat=key["repeat"],
+        target=ts.model_dump(mode="python", exclude={"value"}) if ts is not None else None,
+        stage_stats=stage_stats,
+    )
+    rh = store.add_cache_key(rkey)
+    th = store.add_cache_key(rcache.timing_key(cctx, rh))
+    return rh, th, fp_hash
+
+
+def _record(store: ProvenanceStore, task: _Task, row: dict[str, Any]) -> None:
+    """Store a computed run; ok runs are registered as cache sources."""
+    with store.transaction():
+        rid = store.add_run(**row)
+        if task.cache is not None and row["status"] == "ok":
+            rh, th, fp = task.cache
+            store.record_run_cache(rid, result_key=rh, timing_key=th, code_fingerprint=fp)
 
 
 class _Pool:
@@ -561,7 +621,7 @@ class _Pool:
                                "exec:workers": self.execution.workers,
                                "exec:threads_per_worker": self.execution.threads_per_worker or 0})
                 msg = f"{task.label}: WORKER FAILED {e!r}"
-            self.store.add_run(**row)
+            _record(self.store, task, row)
             self.done += 1
             self.log(f"[{self.done}/{self.total}] {msg}")
 

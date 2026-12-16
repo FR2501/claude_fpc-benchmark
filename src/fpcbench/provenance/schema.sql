@@ -130,3 +130,29 @@ CREATE TABLE IF NOT EXISTS metric (
 
 CREATE INDEX IF NOT EXISTS run_by_config ON run(config_hash);
 CREATE INDEX IF NOT EXISTS run_by_field ON run(field_sha256);
+
+-- Run-level result cache (see fpcbench.provenance.cache). Added in place to
+-- schema version 1: the tables are new, so older stores just gain them.
+CREATE TABLE IF NOT EXISTS cache_key (  -- exactly what was compared on a cache lookup
+  key_hash       TEXT PRIMARY KEY,
+  kind           TEXT NOT NULL,         -- 'result' | 'timing'
+  canonical_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS code_fingerprint (  -- source files a run depends on
+  fingerprint TEXT PRIMARY KEY,         -- sha256 of canonical JSON of {scope, files}
+  scope       TEXT NOT NULL,            -- 'pqe' | 'pressio' | 'package'
+  files       TEXT NOT NULL             -- JSON {relative path: sha256}
+);
+
+CREATE TABLE IF NOT EXISTS run_cache (
+  run_id           TEXT PRIMARY KEY REFERENCES run(run_id),
+  result_key       TEXT NOT NULL REFERENCES cache_key(key_hash),
+  timing_key       TEXT NOT NULL REFERENCES cache_key(key_hash),
+  code_fingerprint TEXT NOT NULL REFERENCES code_fingerprint(fingerprint),
+  source_run_id    TEXT REFERENCES run(run_id),  -- NULL: computed here; else the run that computed it
+  timings_reused   INTEGER,             -- reused runs: 1 = timings copied, 0 = no timings
+  reused_at        TEXT
+);
+
+CREATE INDEX IF NOT EXISTS run_cache_by_key ON run_cache(result_key);

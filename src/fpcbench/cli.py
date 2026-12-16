@@ -24,6 +24,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="set OMP/OpenBLAS/MKL/numba thread counts to T (default: 1 when parallel, "
                         "library default when serial)")
     r.add_argument("--pin", action="store_true", help="pin each worker to one CPU (one per physical core)")
+    r.add_argument("--cache", choices=("full", "results", "off"), default="full",
+                   help="reuse earlier runs from this store whose inputs, config, build and relevant code are "
+                        "unchanged: 'full' (default) only when timings are comparable too (same machine and "
+                        "execution settings), 'results' also otherwise (copies sizes/errors, not timings), "
+                        "'off' recomputes everything")
+    r.add_argument("--no-cache", "--force", dest="cache", action="store_const", const="off",
+                   help="same as --cache off")
 
     m = sub.add_parser("merge", help="merge shard databases into one store")
     m.add_argument("target", type=Path)
@@ -75,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         with ProvenanceStore(args.db) as store:
             eid = run_experiment(
                 exp, store, spec_yaml=text, allow_dirty=args.allow_dirty, resume=args.resume,
-                pip_freeze=not args.no_pip_freeze, execution=execution,
+                pip_freeze=not args.no_pip_freeze, execution=execution, cache=args.cache,
             )
         print(f"experiment {eid} -> {args.db}")
     elif args.cmd == "merge":
