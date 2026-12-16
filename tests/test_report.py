@@ -56,3 +56,27 @@ def test_shipped_experiments_validate(path):
     for key in ("baseline", "candidate"):
         if key in exp.report:
             assert exp.report[key] in names
+
+
+def test_prediction_report(tmp_path, git_repo):
+    exp = Experiment.model_validate({
+        "name": "pred",
+        "datasets": [{"name": "s", "synthetic": "smooth", "shape": [12, 12, 12]}],
+        "error_bounds": [{"mode": "rel", "value": [1e-1, 1e-3]}],
+        "compressors": [
+            {"name": f"{p} | {b}", "pqe": {"predictor": {"type": p}, "coder": {"type": c}, "lossless": {"type": "zstd"}}}
+            for p in ("zero", "lorenzo") for b, c in (("huffman+zstd", "huffman"), ("fixed+zstd", "fixed"))
+        ],
+        "report": {"series_sep": " | "},
+    })
+    db = tmp_path / "p.sqlite"
+    with ProvenanceStore(db) as store:
+        run_experiment(exp, store, repo=git_repo, pip_freeze=False, log=lambda *_: None)
+    out = tmp_path / "o"
+    assert main(["report", str(db), "-e", "pred", "-o", str(out)]) == 0
+    md = (out / "summary.md").read_text()
+    assert "## Bits per value by predictor and backend" in md and "Best arm overall" in md
+    assert "| zero huffman+zstd | lorenzo huffman+zstd |" in md  # spec order, not hash order
+    assert "## Rate-distortion" not in md
+    pytest.importorskip("matplotlib")
+    assert (out / "prediction_grid.png").stat().st_size > 10_000

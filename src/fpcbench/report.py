@@ -102,7 +102,7 @@ CSV_FIRST = [
     "compressed_bytes", "size:compression_ratio", "size:bit_rate", "error:psnr", "error:max_abs", "error:rmse",
     "error:bound_violations", "time:compress_median_s", "time:decompress_median_s",
 ]
-CSV_SKIP = {"canonical_json", "error", "search:trace", "shape"}
+CSV_SKIP = {"canonical_json", "error", "search:trace", "shape", "_spec_order"}
 
 
 def write_csv(runs: list[dict[str, Any]], path: Path) -> None:
@@ -142,7 +142,9 @@ def _table(header: list[str], rows: list[list[Any]]) -> str:
 
 
 def compressor_order(runs: list[dict[str, Any]]) -> list[str]:
-    seen: list[str] = []
+    """Compressor names in experiment-spec order (``_spec_order`` on the runs), else first seen."""
+    present = {r["compressor"] for r in runs}
+    seen: list[str] = [n for n in (runs[0].get("_spec_order", []) if runs else []) if n in present]
     for r in runs:
         if r["compressor"] not in seen:
             seen.append(r["compressor"])
@@ -170,7 +172,8 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
     ok = _ok(runs)
     bound_runs = [r for r in ok if "/" not in r["eb_mode"]]
     target_runs = [r for r in ok if "/" in r["eb_mode"]]
-    if bound_runs:
+    sep = hints.get("series_sep")
+    if bound_runs and not sep:
         lines += ["", "## Rate-distortion", ""]
         rows = [
             [r["field"], r["compressor"], f"{r['eb_mode']}={r['eb_value']:g}", r["size:compression_ratio"],
@@ -180,6 +183,8 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
         ]
         lines.append(_table(["field", "compressor", "bound", "CR", "bits/value", "PSNR dB", "max err / bound",
                              "violations", "comp MiB/s", "decomp MiB/s"], rows))
+    if sep and bound_runs:
+        lines += ["", *prediction_tables(bound_runs, sep)]
     base, cand = hints.get("baseline"), hints.get("candidate")
     if base and cand and bound_runs:
         lines += ["", f"## {cand} vs. {base}", "",
@@ -205,6 +210,63 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
                              "search bits/value", "search overshoot dB", "search bound / convert bound",
                              "saving"], rows))
     return "\n".join(lines) + "\n"
+
+
+def _split(runs: list[dict[str, Any]], sep: str) -> tuple[list[str], list[str]]:
+    series: list[str] = []
+    panels: list[str] = []
+    for name in compressor_order(runs):
+        a, _, b = name.partition(sep)
+        if a not in series:
+            series.append(a)
+        if b not in panels:
+            panels.append(b)
+    return series, panels
+
+
+def prediction_tables(runs: list[dict[str, Any]], sep: str) -> list[str]:
+    """Bits/value per series (e.g. predictor) for each panel (e.g. backend),
+    plus the order-0 code entropy, with the winner per row."""
+    series, panels = _split(runs, sep)
+    idx = {(r["field"], r["compressor"], r["eb_mode"], r["eb_value"]): r for r in runs}
+    keys = sorted({(r["field"], r["eb_mode"], r["eb_value"]) for r in runs}, key=lambda k: (k[0], k[1], -k[2]))
+    out = ["## Bits per value by predictor and backend", "",
+           "Each cell: bits per value (lower is better); the best predictor per backend is in bold. "
+           "`H0` is the order-0 entropy of the quantization codes (outliers and tables excluded), "
+           "the coder-independent rate of each predictor.", ""]
+    header = ["field", "bound"]
+    for pnl in panels:
+        header += [f"{sv} {pnl}" for sv in series]
+    header += [f"{sv} H0" for sv in series] + ["best arm"]
+    rows = []
+    best_arm: dict[str, int] = defaultdict(int)
+    wins: dict[str, dict[str, int]] = {p: defaultdict(int) for p in panels}
+    for f, mode, v in keys:
+        row: list[Any] = [f, f"{mode}={v:g}"]
+        for pnl in panels:
+            vals = [idx.get((f, f"{sv}{sep}{pnl}", mode, v)) for sv in series]
+            br = [r["size:bit_rate"] if r else None for r in vals]
+            finite = [b for b in br if b is not None]
+            best = min(finite) if finite else None
+            for sv, b in zip(series, br):
+                if b is not None and b == best:
+                    wins[pnl][sv] += 1
+                row.append(f"**{b:.3g}**" if b is not None and b == best else (f"{b:.3g}" if b is not None else "-"))
+        for sv in series:
+            r = next((idx.get((f, f"{sv}{sep}{pnl}", mode, v)) for pnl in panels
+                      if idx.get((f, f"{sv}{sep}{pnl}", mode, v), {}).get("stage:code_entropy_bits") is not None), None)
+            row.append(f"{r['stage:code_entropy_bits']:.3g}" if r else "-")
+        cands = [r for (ff, _, mm, vv), r in idx.items() if ff == f and mm == mode and vv == v]
+        b = min(cands, key=lambda r: r["size:bit_rate"])
+        best_arm[b["compressor"]] += 1
+        row.append(b["compressor"].replace(sep, " "))
+        rows.append(row)
+    out.append(_table(header, rows))
+    out += ["", "Wins (rows where the predictor is best, per backend): " + "; ".join(
+        f"{pnl}: " + ", ".join(f"{sv} {wins[pnl][sv]}" for sv in series) for pnl in panels)]
+    out += ["", "Best arm overall: " + ", ".join(
+        f"{k.replace(sep, ' ')} {v}" for k, v in sorted(best_arm.items(), key=lambda kv: -kv[1]))]
+    return out
 
 
 def pairs(runs: list[dict[str, Any]], base: str, cand: str):
@@ -255,15 +317,18 @@ def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[P
     except ImportError:
         return []
     order = compressor_order(runs)
-    if len(order) > len(SERIES_COLORS):
+    if len(order) > len(SERIES_COLORS) and not hints.get("series_sep"):
         raise ValueError(f"{len(order)} compressors; split the plot (at most {len(SERIES_COLORS)} series)")
-    color = {c: SERIES_COLORS[i] for i, c in enumerate(order)}
+    color = {c: SERIES_COLORS[i % len(SERIES_COLORS)] for i, c in enumerate(order)}
     written = []
     ok = _ok(runs)
     bound_runs = [r for r in ok if "/" not in r["eb_mode"]]
     fields = sorted({r["field"] for r in ok})
 
-    if bound_runs:
+    sep = hints.get("series_sep")
+    if sep and bound_runs:
+        written.append(_prediction_grid(plt, bound_runs, fields, sep, out))
+    if bound_runs and not sep:
         n = len(fields)
         cols = min(3, n)
         nrows = math.ceil(n / cols)
@@ -354,6 +419,44 @@ def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[P
     return written
 
 
+def _prediction_grid(plt, runs, fields, sep, out: Path) -> Path:
+    """Rows: fields. Columns: one per backend, then the order-0 code entropy.
+    Lines: one per predictor. x: requested bound, loose (left) to tight (right)."""
+    series, panels = _split(runs, sep)
+    color = {sv: SERIES_COLORS[i] for i, sv in enumerate(series)}
+    cols = panels + ["H0"]
+    fig, axes = plt.subplots(len(fields), len(cols), figsize=(3.4 * len(cols), 2.7 * len(fields)),
+                             squeeze=False, sharex=True)
+    for i, f in enumerate(fields):
+        for j, pnl in enumerate(cols):
+            ax = axes[i][j]
+            for sv in series:
+                if pnl == "H0":
+                    rs = [r for r in runs if r["field"] == f and r["compressor"].startswith(sv + sep)
+                          and r.get("stage:code_entropy_bits") is not None]
+                    pts = sorted({(r["eb_value"], r["stage:code_entropy_bits"]) for r in rs})
+                else:
+                    pts = sorted((r["eb_value"], r["size:bit_rate"]) for r in runs
+                                 if r["field"] == f and r["compressor"] == f"{sv}{sep}{pnl}")
+                if pts:
+                    ax.plot(*zip(*pts), color=color[sv], linewidth=2, marker="o", markersize=4, label=sv)
+            ax.set_xscale("log")
+            ax.set_yscale("log")
+            _plain_log(ax.yaxis)
+            _style(ax, "rel bound" if i == len(fields) - 1 else "", "bits/value" if j == 0 else "",
+                   f"{f} - {'order-0 code entropy' if pnl == 'H0' else pnl}")
+    axes[0][0].invert_xaxis()  # shared x: once inverts all
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=len(labels), frameon=False)
+    fig.suptitle("Bits per value vs. bound (loose left, tight right): same quantizer, by predictor",
+                 color=TEXT, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+    p = out / "prediction_grid.png"
+    fig.savefig(p, dpi=130, facecolor="white")
+    plt.close(fig)
+    return p
+
+
 def report(db: Path, experiment: str, out: Path, *, baseline: str | None = None, candidate: str | None = None) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     with ProvenanceStore(db) as store:
@@ -368,6 +471,9 @@ def report(db: Path, experiment: str, out: Path, *, baseline: str | None = None,
         hints["baseline"] = baseline
     if candidate:
         hints["candidate"] = candidate
+    order = [c.get("name") for c in spec.get("compressors", []) if isinstance(c, dict) and c.get("name")]
+    for r in runs:
+        r["_spec_order"] = order
     files = [out / "runs.csv", out / "summary.md"]
     write_csv(runs, files[0])
     files[1].write_text(summarize(exp, runs, hints))

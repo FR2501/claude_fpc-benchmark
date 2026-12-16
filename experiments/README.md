@@ -9,6 +9,7 @@ reports) and each answer one question.
 | [E1](e1-rd-baseline.yaml) | Where do the LibPressio compressors sit, and where does a plain Lorenzo PQE pipeline sit among them? | SZ3, QoZ, ZFP, MGARD, SZx, `pqe/lorenzo-linear-huffman-zstd` | 10 fields from Hurricane, Miranda, CESM-ATM; rel 1e-2 to 1e-6 |
 | [E2](e2-pqe-vs-sz3-lorenzo.yaml) | Does the native PQE pipeline reproduce SZ3 when both run the same algorithm? | SZ3 restricted to Lorenzo (no regression, no interpolation) vs. the same PQE preset | 7 fields; rel 1e-2 to 1e-5 |
 | [E3](e3-fixed-psnr.yaml) | How many bits does a MaxAE quantizer waste when the real target is PSNR? | SZ3, ZFP, PQE Lorenzo | 4 fields (3 cropped); PSNR 40 to 100 dB |
+| E4 ([SDRBench](e4-prediction-sdrbench.yaml), [xarray](e4-prediction-xarray.yaml)) | Is prediction useful at all under a pointwise abs bound with a linear quantizer? | Same linear quantizer; predictor zero / Lorenzo / Lorenzo-2 × backend Huffman / Huffman+zstd / fixed-width+zstd | 7 cropped SDRBench fields, or NCEP air + ERA-Interim u, z; rel 1e-1 to 1e-6 |
 
 ## Run them
 
@@ -16,8 +17,12 @@ From the virtualenv that sees LibPressio (README, "Installing LibPressio with
 Spack"), with `pip install -e '.[plot]'`:
 
 ```bash
-scripts/run-first-experiments.sh            # e1 e2 e3; or name some: e2 e3
+scripts/run-first-experiments.sh            # e4x e4 e1 e2 e3; or name some: e4x e2
 ```
+
+`e4x` needs no SDRBench download: it uses two small netCDF files from the
+xarray tutorial data (catalog [`datasets/xarray.yaml`](../datasets/xarray.yaml),
+archive and field checksums pinned), and needs scipy (`.[netcdf]`).
 
 The script
 
@@ -84,6 +89,31 @@ prediction residual, not uniform). `convert` can also *miss* a target
 (`status = target_missed`) when the errors pile up near ±eb. This is the
 baseline an L2-targeted quantizer has to beat: it should reach the target in
 one shot, with at most search's rate.
+
+**E4** `prediction_grid.png` (rows: fields; columns: backends, then the
+order-0 entropy of the codes; lines: predictors) and the "Bits per value by
+predictor and backend" table with the best arm per row. All arms share one
+linear quantizer with 2^24 bins, so direct quantization never runs out of
+codes and the arms differ only in what is quantized and how codes are coded.
+How to read it:
+
+- *H0 column*: the coder-independent rate. If Lorenzo's H0 is below zero's,
+  prediction concentrates the code distribution.
+- *Huffman alone*: costs at least 1 bit per value, so at loose bounds it hides
+  how good the predictor is (H0 can be far below 1).
+- *+ zstd*: zstd models runs and repeats. Direct quantization of a smooth
+  field at a loose bound produces long runs of identical codes, which zstd
+  exploits as an implicit "previous value" predictor. A zero-predictor win that
+  appears only with zstd at loose bounds comes from that, not from the
+  quantizer.
+- *fixed + zstd*: no entropy coder, so zstd sees every code at 32 bits
+  (2^24 bins). This is the same for all predictors, but it penalises sparse
+  code distributions less than Huffman does.
+
+The xarray fields are int16-packed in the source file (air on a 0.01 K grid,
+u on a ~0.0016 m/s grid), so the tightest bounds approach lossless coding of
+that grid. Results from this sandbox (no SDRBench access) are in
+[`results/e4-prediction-xarray/`](results/e4-prediction-xarray/).
 
 ## Provenance
 

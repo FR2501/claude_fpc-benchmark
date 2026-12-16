@@ -167,3 +167,44 @@ def test_real_sdrbench_manifest_is_consistent(monkeypatch):
         for ds, fields in refs_in_experiments([e], "sdrbench").items():
             for f in fields:
                 c.field(f"{ds}/{f}")
+
+
+def test_netcdf_catalog(tmp_path, monkeypatch):
+    netcdf = pytest.importorskip("scipy.io")
+    nc = tmp_path / "src" / "f.nc"
+    nc.parent.mkdir()
+    packed = np.arange(2 * 3 * 4 * 5, dtype=">i2").reshape(2, 3, 4, 5)
+    with netcdf.netcdf_file(nc, "w") as f:
+        for d, n in zip("abcd", packed.shape):
+            f.createDimension(d, n)
+        v = f.createVariable("u", ">i2", tuple("abcd"))
+        v[:] = packed
+        v.scale_factor = 0.5
+        v.add_offset = 10.0
+    cdir = tmp_path / "catalogs"
+    cdir.mkdir()
+    (cdir / "nc.yaml").write_text(yaml.safe_dump({
+        "catalog": "nc", "datasets": {"N": {
+            "archive": nc.as_uri(), "format": "netcdf3", "dtype": "float32", "shape": [6, 4, 5],
+            "fields": {"u": {"variable": "u"},
+                       "u0": {"variable": "u", "index": [[0, 1], [0, 3], [0, 4], [0, 5]], "shape": [3, 4, 5]}}}},
+    }))
+    monkeypatch.setenv("FPCBENCH_CATALOGS", str(cdir))
+    monkeypatch.setenv("FPCBENCH_DATA", str(tmp_path / "data"))
+    c = Catalog.load("nc")
+    p_u, p_u0 = c.fetch("N", log=lambda *_: None)
+    want = (packed.astype(np.float64) * 0.5 + 10).astype(np.float32)
+    assert np.array_equal(np.fromfile(p_u, "<f4").reshape(6, 4, 5), want.reshape(6, 4, 5))
+    assert np.array_equal(np.fromfile(p_u0, "<f4").reshape(3, 4, 5), want[0])
+    assert set(read_checksums(c.checksum_path)) == {"archives/f.nc", "N/u.f32", "N/u0.f32"}
+    spec = DatasetSpec.model_validate({"ref": "nc:N/u0"})
+    assert spec.shape == (3, 4, 5) and np.array_equal(load(spec), want[0])
+
+
+def test_xarray_catalog_pins_archives(monkeypatch):
+    monkeypatch.delenv("FPCBENCH_CATALOGS", raising=False)
+    c = Catalog.load("xarray")
+    assert c.expected("archives/air_temperature.nc").startswith("c606b89c")
+    assert c.field("era-interim/u").shape == (6, 241, 480)
+    for e in c.fields.values():
+        assert c.expected(e.relpath), f"{e.ref} has no recorded checksum"

@@ -117,3 +117,15 @@ class Lorenzo(Predictor):
         for off, w in self._coeffs(len(wave.idx)):
             pred += w * recon.gather(wave.idx, off).astype(np.float64)
         return pred
+
+
+@register("predictor", "zero")
+class ZeroPredictor(Predictor):
+    """Predicts 0 everywhere: the quantizer sees the values themselves
+    (direct quantization, no decorrelation). An ablation baseline."""
+
+    def stencil(self, ndim: int) -> tuple[tuple[int, ...], ...]:
+        return ()
+
+    def predict(self, recon: PaddedBuffer, wave: Wave, state: PredictorState) -> np.ndarray:
+        return np.zeros(wave.size, dtype=np.float64)

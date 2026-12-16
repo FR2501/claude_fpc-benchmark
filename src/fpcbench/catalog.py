@@ -59,6 +59,9 @@ class FieldEntry:
     dtype: str
     shape: tuple[int, ...]
     archive_url: str
+    #: netCDF only: variable name, optional [start, stop] per source dimension
+    variable: str | None = None
+    index: tuple[tuple[int, int], ...] | None = None
 
     @property
     def ref(self) -> str:
@@ -83,11 +86,24 @@ class Catalog:
         self.datasets: dict[str, dict] = doc["datasets"]
         self.fields: dict[str, FieldEntry] = {}
         for ds, d in self.datasets.items():
-            for fname, file in d["fields"].items():
-                e = FieldEntry(
-                    catalog=self.name, dataset=ds, name=fname, file=file, dtype=d["dtype"],
-                    shape=tuple(int(n) for n in d["shape"]), archive_url=d["archive"],
-                )
+            fmt = d.get("format", "tar")
+            if fmt not in ("tar", "netcdf3"):
+                raise ValueError(f"{ds}: unknown format {fmt!r}")
+            for fname, f in d["fields"].items():
+                if fmt == "netcdf3":
+                    # {variable, index: [[a, b], ...]}; written as <name>.<f32|f64> after unpacking
+                    ext = "f64" if d["dtype"] == "float64" else "f32"
+                    e = FieldEntry(
+                        catalog=self.name, dataset=ds, name=fname, file=f"{fname}.{ext}", dtype=d["dtype"],
+                        shape=tuple(int(n) for n in f.get("shape", d["shape"])), archive_url=d["archive"],
+                        variable=f["variable"],
+                        index=tuple(tuple(int(v) for v in p) for p in f["index"]) if f.get("index") else None,
+                    )
+                else:
+                    e = FieldEntry(
+                        catalog=self.name, dataset=ds, name=fname, file=f, dtype=d["dtype"],
+                        shape=tuple(int(n) for n in d["shape"]), archive_url=d["archive"],
+                    )
                 self.fields[f"{ds}/{fname}"] = e
         self.checksums = read_checksums(self.checksum_path)
 
@@ -178,7 +194,10 @@ class Catalog:
         status = self.check_or_record(arel, asha)
         log(f"{arel}: sha256 {asha} {status}")
 
-        extract_members(apath, {e.file: local / e.relpath for e in todo}, log=log)
+        if self.datasets[dataset].get("format") == "netcdf3":
+            extract_netcdf(apath, [(e, local / e.relpath) for e in todo], log=log)
+        else:
+            extract_members(apath, {e.file: local / e.relpath for e in todo}, log=log)
         for e in todo:
             p = local / e.relpath
             size = p.stat().st_size
@@ -304,3 +323,26 @@ def extract_members(archive: Path, wanted: dict[str, Path], *, log: Callable[[st
             f"{archive.name}: no member named {missing}. The manifest may be out of date; "
             f"the archive contains e.g.: {sample}"
         )
+
+
+def extract_netcdf(path: Path, entries: list[tuple[FieldEntry, Path]], *, log: Callable[[str], None] = print) -> None:
+    """Write netCDF-3 variables as raw little-endian files: unpack
+    (``scale_factor``, ``add_offset``) in float64, crop to ``index``, reshape
+    to the entry's shape, cast to its dtype. Needs scipy (``.[netcdf]``)."""
+    try:
+        from scipy.io import netcdf_file
+    except ImportError as e:  # pragma: no cover - depends on environment
+        raise ImportError("netCDF catalogs need scipy: pip install -e '.[netcdf]'") from e
+    with netcdf_file(path, "r", mmap=False) as nc:
+        for e, dest in entries:
+            v = nc.variables[e.variable]
+            x = np.asarray(v.data).astype(np.float64)
+            x = x * float(getattr(v, "scale_factor", 1.0)) + float(getattr(v, "add_offset", 0.0))
+            if e.index is not None:
+                x = x[tuple(slice(a, b) for a, b in e.index)]
+            x = np.ascontiguousarray(x.reshape(e.shape).astype(np.dtype(e.dtype).newbyteorder("<")))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_suffix(dest.suffix + ".part")
+            x.tofile(tmp)
+            tmp.replace(dest)
+            log(f"  wrote {e.variable}{list(x.shape)} -> {dest.name}")
