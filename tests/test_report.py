@@ -41,6 +41,7 @@ def test_report_outputs(tmp_path, git_repo):
     assert {r["status"] for r in rows} <= {"ok", "target_missed"}
     assert float(rows[0]["time:compress_median_s"]) > 0
     md = (out / "summary.md").read_text()
+    assert "## Bits per value by compressor" in md and "| field | bound | base | cand | best |" in md
     assert "## Rate-distortion" in md and "## cand vs. base" in md and "## Fixed-PSNR targets" in md
     pytest.importorskip("matplotlib")
     for png in ("rate_distortion.png", "candidate_vs_baseline.png", "fixed_psnr.png"):
@@ -53,6 +54,10 @@ def test_shipped_experiments_validate(path):
     exp.resolved()  # resolves every compressor spec (LibPressio ones without LibPressio)
     names = [c.get("name") for c in exp.compressors]
     assert all(names) and len(set(names)) == len(names)
+    if not exp.report.get("series_sep"):  # one colour per series in the generic RD plot
+        from fpcbench.report import SERIES_COLORS
+
+        assert len(names) <= len(SERIES_COLORS)
     for key in ("baseline", "candidate"):
         if key in exp.report:
             assert exp.report[key] in names

@@ -1,9 +1,13 @@
 # E1: rate-distortion baseline of the LibPressio compressors on SDRBench fields,
-# with our native Lorenzo pipeline as a reference point.
-# Question: where do the external compressors sit relative to each other and
-# to a plain closed-loop Lorenzo + linear quantizer + Huffman + zstd pipeline?
+# with native PQE pipelines as reference points.
+# Question: where do the external compressors sit relative to each other, to a
+# plain closed-loop Lorenzo + linear quantizer + Huffman + zstd pipeline (SZ-style),
+# and to the best E4 arms: direct quantization (zero predictor) or Lorenzo, both
+# with 32-bit fixed-width codes into BSC? E4 ran on cropped fields; E1 runs the
+# same arms on the full-size fields. (zero | fixed+bzip2 is left to E4: it would
+# be a 9th series, past the 8 distinguishable plot colours.)
 name: e1-rd-baseline
-description: LibPressio compressors vs. native PQE Lorenzo, value-range-relative bounds
+description: LibPressio compressors vs. native PQE pipelines (SZ-style Lorenzo, zero and Lorenzo into BSC), rel bounds
 datasets:
   - {ref: "sdrbench:Hurricane-ISABEL/Pf48"}
   - {ref: "sdrbench:Hurricane-ISABEL/TCf48"}
@@ -16,7 +20,7 @@ datasets:
   - {ref: "sdrbench:CESM-ATM/FLDS"}
   - {ref: "sdrbench:CESM-ATM/TS"}
 error_bounds:
-  - {mode: rel, value: [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6]}
+  - {mode: rel, value: [1.0e-1, 3.0e-2, 1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6]}
 repeats: 1
 timing_iterations: 1     # plus one warm-up; raise for timing studies
 compressors:
@@ -26,6 +30,12 @@ compressors:
   - {name: mgard, pressio: {compressor_id: mgard}}
   - {name: szx, pressio: {compressor_id: szx}}
   - {name: pqe-lorenzo, preset: pqe/lorenzo-linear-huffman-zstd}
+  # Same quantizer and backends as the E4 arms of the same names. BSC needs
+  # libbsc (scripts/build-libbsc.sh; the run script calls it).
+  - name: "zero | fixed+bsc"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bsc}}
+  - name: "lorenzo | fixed+bsc"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: bsc}}
 # fpzip and bit_grooming take precision knobs (fpzip:prec, bit_grooming:n_sig_digits)
 # instead of an abs bound, so they need a native-option sweep axis (not yet built).
 environment: {threads: 1}

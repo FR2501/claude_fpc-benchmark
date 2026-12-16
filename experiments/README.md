@@ -6,7 +6,7 @@ reports) and each answer one question.
 
 | | Question | Compressors | Fields |
 |---|---|---|---|
-| [E1](e1-rd-baseline.yaml) | Where do the LibPressio compressors sit, and where does a plain Lorenzo PQE pipeline sit among them? | SZ3, QoZ, ZFP, MGARD, SZx, `pqe/lorenzo-linear-huffman-zstd` | 10 fields from Hurricane, Miranda, CESM-ATM; rel 1e-2 to 1e-6 |
+| [E1](e1-rd-baseline.yaml) | Where do the LibPressio compressors sit, and where does a plain Lorenzo PQE pipeline sit among them? | SZ3, QoZ, ZFP, MGARD, SZx, `pqe/lorenzo-linear-huffman-zstd`, and the best E4 arms `zero \| fixed+bsc`, `lorenzo \| fixed+bsc` | 10 full-size fields from Hurricane, Miranda, CESM-ATM; rel 1e-1 to 1e-6 |
 | [E2](e2-pqe-vs-sz3-lorenzo.yaml) | Does the native PQE pipeline reproduce SZ3 when both run the same algorithm? | SZ3 restricted to Lorenzo (no regression, no interpolation) vs. the same PQE preset | 7 fields; rel 1e-2 to 1e-5 |
 | [E3](e3-fixed-psnr.yaml) | How many bits does a MaxAE quantizer waste when the real target is PSNR? | SZ3, ZFP, PQE Lorenzo | 4 fields (3 cropped); PSNR 40 to 100 dB |
 | E4 ([SDRBench](e4-prediction-sdrbench.yaml), [xarray](e4-prediction-xarray.yaml)) | Is prediction useful at all under a pointwise abs bound with a linear quantizer? | Same linear quantizer; predictor zero / Lorenzo / Lorenzo-2 × backend Huffman, Huffman+zstd, fixed-width codes + gzip / zstd / bzip2 / BSC | 7 cropped SDRBench fields, or NCEP air + ERA-Interim u, z; rel 1e-1 to 1e-6 |
@@ -47,7 +47,8 @@ fpcbench report results/first-experiments.sqlite -e e2-pqe-vs-sz3-lorenzo -o res
 ```
 
 Rough run times on a laptop, single-threaded: E1 and E2 are dominated by the
-NumPy reference pipeline (a few seconds per 25 M-value field and bound,
+NumPy reference pipeline (a few seconds per 25 M-value field and bound for the
+predictor and quantizer; the E1 BSC arms take about a minute each at full size,
 decoding slower than encoding); E3's searches take 10 to 20 compress/decompress
 probes per run. The PQE searches skip the pure-Python Huffman decoder by using
 the encoder's own reconstruction, which a test checks is identical to the
@@ -56,7 +57,9 @@ decoder's output.
 ## What to look at
 
 **E1** `rate_distortion.png`: PSNR against bits per value per field.
-`summary.md` also lists max error over bound (should be at most 1),
+`summary.md` opens with bits per value of every compressor side by side
+(one row per field and bound, best in bold, wins counted), then the long
+table, which also lists max error over bound (should be at most 1),
 violations (should be 0) and throughput. Compressors that do not expose
 `pressio:abs` are refused rather than run without a bound: fpzip and bit
 grooming need a native-option sweep (`fpzip:prec`, `bit_grooming:n_sig_digits`),
