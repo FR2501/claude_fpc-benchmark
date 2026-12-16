@@ -136,9 +136,13 @@ automatically.
 
    ```bash
    $VIEW/bin/python -m venv --system-site-packages .venv
+   # The venv only sees the Python package's own prefix, not the view, so
+   # point it at the view's site-packages explicitly:
+   PYV=$($VIEW/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+   echo "$VIEW/lib/python$PYV/site-packages" > .venv/lib/python$PYV/site-packages/fpcbench-spack-view.pth
    echo "export FPCBENCH_SPACK_ENV=$(spack location -e fpcbench)" >> .venv/bin/activate
    source .venv/bin/activate
-   pip install -e '.[dev]'
+   pip install -c <($VIEW/bin/python -c 'import numpy; print("numpy==" + numpy.__version__)') -e '.[dev]'
    python -c "import numpy; print(numpy.__file__)"   # must point into the Spack view
    ```
 
@@ -244,10 +248,12 @@ specs with different `cxxflags` make concretization fail.
 - An environment created from an older `spack.yaml` lacks the overlay. Rerun
   `scripts/setup-spack-env.sh`, or `spack env rm fpcbench` and create it again.
 - `ModuleNotFoundError: No module named 'libpressio'` in the venv, often
-  together with pip downloading its own numpy: the venv was created from a
-  different Python or without `--system-site-packages`. The setup script now
-  checks this, moves such a venv to `.venv.old-<date>` and creates a new one.
-  By hand: `rm -rf .venv` and redo step 5.
+  together with pip downloading its own numpy: the venv does not see the
+  Spack view's site-packages. `--system-site-packages` points at the Python
+  package's store prefix, not the view, so the setup script writes
+  `fpcbench-spack-view.pth` into the venv, removes a numpy that pip put into
+  the venv, and pins numpy to the view's version. Rerunning the script fixes
+  an existing `.venv`; by hand, see step 5.
 - A compressor variant fails to build: drop it from `spack/spack.yaml`, then
   run `spack -e fpcbench concretize -f` and `spack -e fpcbench install` again.
   Report persistent failures upstream at robertu94/libpressio.

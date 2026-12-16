@@ -115,25 +115,42 @@ step "Check the bindings with the environment's Python"
 "$VIEW/bin/python" "$HERE/scripts/check-libpressio.py"
 
 step "Virtualenv in $VENV_DIR (sees Spack's numpy and libpressio)"
-# A usable venv imports libpressio and Spack's numpy (not a copy of numpy in
-# the venv itself). One made earlier from another Python, without
-# --system-site-packages, or before the Spack env was rebuilt fails this; it
-# is moved aside and replaced.
-venv_ok() {
-  "$VENV_DIR/bin/python" - <<'PY' 2>/dev/null
-import os, sys
-import libpressio, numpy
-sys.exit(os.path.abspath(numpy.__file__).startswith(sys.prefix + os.sep))
-PY
-}
-if [ -e "$VENV_DIR" ] && ! venv_ok; then
-  old="$VENV_DIR.old-$(date +%Y%m%d-%H%M%S)"
-  echo "$VENV_DIR does not see the Spack environment's libpressio and numpy;"
-  echo "moving it to $old and creating a new one. Delete $old when you no longer need it."
-  mv "$VENV_DIR" "$old"
+# The venv must see the Spack *view's* site-packages, where libpressio and
+# numpy are linked in. --system-site-packages alone is not enough: venv
+# resolves the view's python symlink to the Python package's own store
+# prefix, whose site-packages has neither. So we add a .pth file that puts the
+# view's site-packages on sys.path.
+view_py_ver="$("$VIEW/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+# Replace a venv made from a different Python (or not a venv at all). It is
+# moved aside, not deleted.
+if [ -e "$VENV_DIR" ]; then
+  venv_py_ver="$("$VENV_DIR/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+  if [ "$venv_py_ver" != "$view_py_ver" ] || [ ! -f "$VENV_DIR/pyvenv.cfg" ]; then
+    old="$VENV_DIR.old-$(date +%Y%m%d-%H%M%S)"
+    echo "$VENV_DIR is not a Python $view_py_ver venv; moving it to $old (delete it when no longer needed)."
+    mv "$VENV_DIR" "$old"
+  fi
 fi
 if [ ! -e "$VENV_DIR" ]; then
   "$VIEW/bin/python" -m venv --system-site-packages "$VENV_DIR"
+fi
+venv_site="$("$VENV_DIR/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+: > "$venv_site/fpcbench-spack-view.pth"
+for d in "$VIEW/lib/python$view_py_ver/site-packages" "$VIEW/lib64/python$view_py_ver/site-packages"; do
+  if [ -d "$d" ]; then echo "$d" >> "$venv_site/fpcbench-spack-view.pth"; fi
+done
+# A numpy that pip put into the venv earlier would shadow Spack's (the .pth
+# entries come after the venv's own site-packages). Remove it.
+numpy_in_venv() {
+  "$VENV_DIR/bin/python" - <<'PY' 2>/dev/null
+import os, sys
+import numpy
+sys.exit(0 if os.path.abspath(numpy.__file__).startswith(sys.prefix + os.sep) else 1)
+PY
+}
+if numpy_in_venv; then
+  echo "Removing the venv's own numpy so Spack's is used."
+  "$VENV_DIR/bin/python" -m pip uninstall -y numpy
 fi
 if ! grep -q FPCBENCH_SPACK_ENV "$VENV_DIR/bin/activate"; then
   printf '\n# recorded by fpcbench provenance capture\nexport FPCBENCH_SPACK_ENV=%q\n' "$ENV_DIR" \
@@ -147,6 +164,10 @@ constraints="$(mktemp)"
 "$VENV_DIR/bin/python" -m pip install -c "$constraints" -e "$HERE[dev]"
 rm -f "$constraints"
 "$VENV_DIR/bin/python" -c "import numpy, libpressio, fpcbench; print('numpy', numpy.__version__, numpy.__file__)"
+if numpy_in_venv; then
+  echo "pip installed its own numpy into $VENV_DIR; libpressio needs Spack's. See README, Troubleshooting." >&2
+  exit 1
+fi
 
 step "Done"
 if ! grep -qs "share/spack/setup-env.sh" "$HOME/.bashrc"; then
