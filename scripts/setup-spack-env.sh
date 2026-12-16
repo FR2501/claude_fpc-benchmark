@@ -91,9 +91,12 @@ spack -e "$SPACK_ENV_NAME" repo list
 # environment's spack.yaml and recorded in spack.lock.
 if [ "${SPACK_SYSTEM_TOOLS:-1}" = 1 ]; then
   spack -e "$SPACK_ENV_NAME" external find --not-buildable tar
+  # Only tools here, no libraries: an external xz, bzip2, zstd or curl
+  # can lack its headers (Debian/Ubuntu split them into -dev packages), and
+  # Spack's Python then silently builds without _lzma, _bz2 or _zstd.
   spack -e "$SPACK_ENV_NAME" external find \
     cmake gmake autoconf automake libtool m4 pkgconf perl gawk sed grep \
-    gzip xz bzip2 zstd diffutils findutils git curl
+    gzip diffutils findutils git
 fi
 spack -e "$SPACK_ENV_NAME" concretize -f
 spack -e "$SPACK_ENV_NAME" install -j "$JOBS" --fail-fast

@@ -101,7 +101,7 @@ automatically.
    spack env create fpcbench spack/spack.yaml
    spack -e fpcbench external find --not-buildable tar
    spack -e fpcbench external find cmake gmake autoconf automake libtool m4 pkgconf \
-       perl gawk sed grep gzip xz bzip2 zstd diffutils findutils git curl
+       perl gawk sed grep gzip diffutils findutils git
    spack -e fpcbench concretize -f      # resolve versions; writes spack.lock
    spack -e fpcbench install -j $(nproc)
    ```
@@ -228,6 +228,12 @@ specs with different `cxxflags` make concretization fail.
   while creating the environment: harmless. Spack reads the overlay's relative
   path once before rewriting it to an absolute one. `spack -e fpcbench repo list`
   should then show the overlay under this checkout.
+- `No module named '_bz2'` (or `_lzma`, `_zstd`) when importing libpressio:
+  Spack's Python was built against an external `bzip2`/`xz`/`zstd` without
+  headers. Don't list libraries in `external find` (the script no longer
+  does); remove them from the environment's `packages:` section with
+  `spack -e fpcbench config edit`, then `spack -e fpcbench concretize -f` and
+  `spack -e fpcbench install`.
 - `spack: command not found`: source `~/spack/share/spack/setup-env.sh` (and
   add it to `~/.bashrc`, see step 1).
 - `spack info libpressio` shows version 0.99.x only: run it in the
