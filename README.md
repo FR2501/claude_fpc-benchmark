@@ -286,6 +286,39 @@ fpcbench merge all.sqlite shard-*.sqlite        # combine per-worker databases
 The runner refuses to start with uncommitted changes in this checkout;
 `--allow-dirty` runs anyway and stores the full diff.
 
+### Parallel runs and timing
+
+Runs are independent, so `fpcbench run` spreads them over worker processes:
+
+```bash
+fpcbench run exp.yaml --db r.sqlite             # default: one worker per physical core ($FPCBENCH_JOBS overrides)
+fpcbench run exp.yaml --db r.sqlite -j all      # one per logical CPU (SMT siblings too)
+fpcbench run exp.yaml --db r.sqlite -j 1        # serial, in-process: use for timing comparisons
+fpcbench run exp.yaml --db r.sqlite -j 8 --pin --threads-per-worker 1
+```
+
+- Only the parent process writes the SQLite store (workers return finished
+  rows), so there is one writer and no locking. Rows are written as runs
+  finish, so `--resume` works after an interruption.
+- Results do not depend on the worker count: sizes, hashes, errors and all
+  content-addressed provenance (fields, configs, builds, code, environment,
+  spec hash) are identical to a serial run (tested).
+- Each field is loaded and hashed once in the parent and handed to workers as
+  a copy-on-write memory map of a scratch `.npy` (next to the store, or in
+  `$FPCBENCH_SCRATCH`; not `/tmp`, which is often RAM). Workers cache the
+  last two fields and each compressor they build.
+- Workers get `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` and
+  `NUMBA_NUM_THREADS` set to `--threads-per-worker` (default 1 when parallel)
+  before anything is imported, so multithreaded compressors do not
+  oversubscribe the machine. `--pin` binds each worker to one CPU, one per
+  physical core.
+- Every run records how it was executed as metrics `exec:workers`,
+  `exec:threads_per_worker` (0 = library default) and `exec:cpu` (-1 = not
+  pinned); `fpcbench report` states them in the summary. Parallel timings
+  share memory bandwidth, caches and boost clocks with the other workers, so
+  for timing-critical experiments use `-j 1` or put `max_workers: 1` in the
+  experiment YAML (not hashed; it caps `-j`).
+
 ## Layout
 
 | Module | What |
@@ -298,6 +331,7 @@ The runner refuses to start with uncommitted changes in this checkout;
 | `fpcbench/backends/pressio.py` | LibPressio adapter (**stub: untested against a real build**) |
 | `fpcbench/provenance/` | `schema.sql`, `ProvenanceStore`, code/environment/build capture |
 | `fpcbench/runner.py`, `cli.py` | experiment model, runner, CLI |
+| `fpcbench/parallel.py` | worker count, thread caps, CPU pinning for parallel runs |
 
 ## Adding a component
 
