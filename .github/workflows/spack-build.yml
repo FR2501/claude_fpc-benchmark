@@ -1,0 +1,100 @@
+# Full Spack build of the fpcbench environment (LibPressio + compressors +
+# Python bindings) with the recipe overlay in spack/repo, so recipe breakage
+# shows up here before it hits a laptop. Long-running: weekly, on demand, and
+# on pull requests that touch the Spack setup. The Spack install tree is
+# cached, so later runs only rebuild what changed.
+name: spack-build
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1" # Mondays 03:00 UTC
+  pull_request:
+    paths:
+      - "spack/**"
+      - "scripts/setup-spack-env.sh"
+      - "scripts/check-libpressio.py"
+      - ".github/workflows/spack-build.yml"
+
+concurrency:
+  group: spack-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: spack (${{ matrix.os }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Rolling release with the newest GCC and Python, closest to Manjaro.
+          - os: archlinux
+            container: archlinux:base-devel
+          # Conservative toolchain (GCC 13), runs directly on the runner.
+          - os: ubuntu
+            container: ""
+    # An empty container value runs the job directly on the runner.
+    container: ${{ matrix.container }}
+    env:
+      # Spack in ~/spack (the script's default), so cache paths can use ~.
+      JOBS: 4
+    steps:
+      - name: System packages (Arch)
+        if: matrix.os == 'archlinux'
+        run: pacman -Syu --noconfirm --needed git curl python gcc-fortran tar gzip xz bzip2 zstd unzip which
+
+      - name: System packages (Ubuntu)
+        if: matrix.os == 'ubuntu'
+        run: sudo apt-get update && sudo apt-get install -y gfortran
+
+      - uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          gcc --version | head -1
+          gfortran --version | head -1
+          python3 --version
+
+      - name: Restore Spack install tree
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/spack/opt/spack
+            ~/.spack/bootstrap
+          key: spack-${{ matrix.os }}-${{ hashFiles('spack/**', 'scripts/setup-spack-env.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            spack-${{ matrix.os }}-${{ hashFiles('spack/**', 'scripts/setup-spack-env.sh') }}-
+            spack-${{ matrix.os }}-
+
+      - name: Build with scripts/setup-spack-env.sh
+        run: scripts/setup-spack-env.sh "$HOME/spack" "$GITHUB_WORKSPACE/.venv"
+
+      - name: Save Spack install tree
+        # Also after a failed build, so the next run resumes from what built.
+        if: always() && steps.restore.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/spack/opt/spack
+            ~/.spack/bootstrap
+          key: spack-${{ matrix.os }}-${{ hashFiles('spack/**', 'scripts/setup-spack-env.sh') }}-${{ github.run_id }}
+
+      - name: Check compressors
+        run: |
+          VIEW="$(. "$HOME/spack/share/spack/setup-env.sh" && spack location -e fpcbench)/.spack-env/view"
+          "$VIEW/bin/python" scripts/check-libpressio.py
+
+      - name: LibPressio tests
+        run: .venv/bin/python -m pytest tests/test_pressio.py -v
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spack-logs-${{ matrix.os }}
+          path: |
+            /tmp/*/spack-stage/**/spack-build-*.txt
+            ~/spack/opt/spack/**/.spack/spack-build-*.txt
+          if-no-files-found: ignore
