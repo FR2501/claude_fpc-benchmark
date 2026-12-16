@@ -8,7 +8,6 @@
 # Environment:
 #   SPACK_VERSION    Spack release tag            (default: v1.2.2)
 #   SPACK_ENV_NAME   Spack environment name       (default: fpcbench)
-#   ROBERTU94_REPO   clone of robertu94 packages  (default: ~/robertu94_packages)
 #   JOBS             parallel build jobs          (default: nproc)
 #   SPACK_SYSTEM_TOOLS  1: reuse system build tools via `spack external find`
 #                       0: let Spack build everything (default: 1)
@@ -19,7 +18,6 @@ SPACK_ROOT="${1:-$HOME/spack}"
 VENV_DIR="${2:-$HERE/.venv}"
 SPACK_VERSION="${SPACK_VERSION:-v1.2.2}"
 SPACK_ENV_NAME="${SPACK_ENV_NAME:-fpcbench}"
-ROBERTU94_REPO="${ROBERTU94_REPO:-$HOME/robertu94_packages}"
 JOBS="${JOBS:-$(nproc)}"
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -53,24 +51,39 @@ step "Compilers"
 spack compiler find >/dev/null
 spack compiler list
 # Spack 1.x registers gcc as a package; check that it saw gfortran too.
-if ! spack config get packages | grep -q "fortran:"; then
+# (Capture output first: with pipefail, `grep -q` closing the pipe early makes
+# spack fail with "cannot read 'packages' configuration".)
+packages_cfg="$(spack config get packages)"
+if ! grep -q "fortran:" <<<"$packages_cfg"; then
   echo "Spack found no Fortran compiler. Install gfortran (see above), then re-run." >&2
   exit 1
 fi
 
-step "robertu94 package repository in $ROBERTU94_REPO"
-if [ ! -d "$ROBERTU94_REPO" ]; then
-  git clone --depth=1 https://github.com/robertu94/spack_packages "$ROBERTU94_REPO"
-fi
-if ! spack repo list | grep -q robertu94; then
-  spack repo add "$ROBERTU94_REPO/spack_repo/robertu94"
-fi
-spack repo list
-
 step "Spack environment '$SPACK_ENV_NAME'"
-if ! spack env list | grep -qw "$SPACK_ENV_NAME"; then
-  spack env create "$SPACK_ENV_NAME" "$HERE/spack/spack.yaml"
+# The package repositories (robertu94's LibPressio recipes, pinned, and our
+# fix-up overlay in spack/repo) are declared in spack/spack.yaml, so there is
+# nothing to clone or `spack repo add` by hand. An older manual
+# `spack repo add .../robertu94` in ~/.spack is harmless: the environment's
+# entry of the same name wins.
+#
+# Recreate the environment whenever spack/spack.yaml changed since it was
+# created (e.g. after a git pull), so new fixes are picked up. This only
+# drops the environment definition; installed packages stay in the store
+# and are reused.
+src_sum="$(sha256sum "$HERE/spack/spack.yaml" | cut -d' ' -f1)"
+env_exists() { grep -qw "$SPACK_ENV_NAME" <<<"$(spack env list)"; }
+if env_exists; then
+  stamp="$(spack location -e "$SPACK_ENV_NAME")/.fpcbench-source-sha256"
+  if [ "$(cat "$stamp" 2>/dev/null)" != "$src_sum" ]; then
+    echo "spack/spack.yaml changed since '$SPACK_ENV_NAME' was created; recreating it."
+    spack env rm -y "$SPACK_ENV_NAME"
+  fi
 fi
+if ! env_exists; then
+  spack env create "$SPACK_ENV_NAME" "$HERE/spack/spack.yaml"
+  echo "$src_sum" > "$(spack location -e "$SPACK_ENV_NAME")/.fpcbench-source-sha256"
+fi
+spack -e "$SPACK_ENV_NAME" repo list
 # Reuse the system's build tools instead of compiling them. Saves time, and
 # avoids old tool versions that no longer compile against new system headers
 # (e.g. tar@1.35 on rolling distributions). tar is made non-buildable so
@@ -89,7 +102,7 @@ ENV_DIR="$(spack location -e "$SPACK_ENV_NAME")"
 VIEW="$ENV_DIR/.spack-env/view"
 
 step "Check the bindings with the environment's Python"
-"$VIEW/bin/python" -c "import libpressio; print('compressors:', sorted(libpressio.supported_compressors()))"
+"$VIEW/bin/python" "$HERE/scripts/check-libpressio.py"
 
 step "Virtualenv in $VENV_DIR (sees Spack's numpy and libpressio)"
 if [ ! -d "$VENV_DIR" ]; then
@@ -105,5 +118,9 @@ fi
 "$VENV_DIR/bin/python" -c "import numpy, libpressio, fpcbench; print('numpy', numpy.__version__, numpy.__file__)"
 
 step "Done"
+if ! grep -qs "share/spack/setup-env.sh" "$HOME/.bashrc"; then
+  echo "Spack is not on your PATH in new shells. To fix that:"
+  echo "  echo '. $SPACK_ROOT/share/spack/setup-env.sh' >> ~/.bashrc"
+fi
 echo "Activate with:  source $VENV_DIR/bin/activate"
 echo "Then run:       pytest tests/test_pressio.py"

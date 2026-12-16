@@ -32,7 +32,11 @@ bindings from source, with one compiler and one set of library versions. The
 newest LibPressio (1.0.6) and the most compressor plugins are in the author's
 package repository,
 [robertu94/spack_packages](https://github.com/robertu94/spack_packages); Spack's
-builtin recipe is older.
+builtin recipe is older. A few of those recipes need fixes on current
+toolchains (GCC 15+, SWIG 4.3+, Python 3.14). They live in a small recipe
+overlay in this repository, [`spack/repo`](spack/repo/spack_repo/fpcbench/README.md),
+and [`spack/spack.yaml`](spack/spack.yaml) registers both the overlay and a
+pinned robertu94 commit, so neither needs a manual `spack repo add`.
 
 **One command:** `scripts/setup-spack-env.sh` does every step below and is safe
 to re-run. Expect the first build to take a while (an hour or more with MGARD
@@ -43,6 +47,16 @@ scripts/setup-spack-env.sh              # Spack in ~/spack, venv in ./.venv
 source .venv/bin/activate
 pytest tests/test_pressio.py            # now runs instead of skipping
 ```
+
+After a `git pull` that changed `spack/spack.yaml` or the overlay, run the
+script again: it recreates the environment when `spack.yaml` changed and only
+rebuilds what is new. It ends with `scripts/check-libpressio.py`, which fails
+if any of the enabled compressors (qoz, sz3, zfp, mgard, szx, fpzip,
+bit_grooming) is missing from `libpressio.supported_compressors()`.
+
+Tested so far on Manjaro with Spack 1.2.2, GCC 16.2.1 and Python 3.14 (by
+hand, with the fixes now in the overlay), and in CI on Ubuntu (see
+`.github/workflows/spack-build.yml`).
 
 ### Step by step
 
@@ -65,19 +79,20 @@ automatically.
    ```bash
    git clone -c feature.manyFiles=true --depth=2 --branch=v1.2.2 \
        https://github.com/spack/spack.git ~/spack
-   . ~/spack/share/spack/setup-env.sh   # add to ~/.bashrc to keep it
+   . ~/spack/share/spack/setup-env.sh
+   echo '. ~/spack/share/spack/setup-env.sh' >> ~/.bashrc   # spack in every new shell
    spack compiler find
    ```
 
-2. **Add the LibPressio package repository.** It uses the Spack 1.x repo
-   layout, so add the `spack_repo/robertu94` folder, not the clone root.
+   `spack` is a shell function, not a binary on your `PATH`: every new shell
+   needs that `setup-env.sh` line, hence the `.bashrc` entry.
 
-   ```bash
-   git clone --depth=1 https://github.com/robertu94/spack_packages ~/robertu94_packages
-   spack repo add ~/robertu94_packages/spack_repo/robertu94
-   spack repo list                      # shows robertu94 next to builtin
-   spack info libpressio                # versions and variants
-   ```
+2. **Package repositories** need no step of their own: `spack/spack.yaml`
+   lists the overlay in `spack/repo` and robertu94/spack_packages at a fixed
+   commit (Spack clones it on first use). If you added robertu94 by hand
+   earlier, you can leave it; the environment's entry of the same name wins.
+   Check with `spack -e fpcbench repo list` after step 3: `fpcbench` comes
+   first, then `robertu94`, then `builtin`.
 
 3. **Create the environment** from [`spack/spack.yaml`](spack/spack.yaml), tell
    it to reuse your system's build tools, and build it.
@@ -99,8 +114,9 @@ automatically.
    `spack.lock` like everything else.
 
    Each compressor is a variant of `libpressio`, all off by default. The file
-   enables `+python +json +openmp +sz +sz3 +qoz +zfp +mgard +szx +fpzip
-   +bitgrooming +digitrounding`. Remove a variant if it fails to build on your
+   enables `+python +json +openmp +sz3 +qoz +zfp +mgard +szx +fpzip
+   +bitgrooming` and turns off `~sz` and `~digitrounding` (see
+   Troubleshooting). Remove a variant if it fails to build on your
    system, or add more from `spack info libpressio` (for example `+cusz` with
    `+cuda`, `+ndzip`, `+hdf5`, `+netcdf`). Two known conflicts: `+mgardx` with
    `+szauto`, and CUDA builds of a compressor require `+cuda` on libpressio.
@@ -112,7 +128,7 @@ automatically.
 
    ```bash
    VIEW=$(spack location -e fpcbench)/.spack-env/view
-   $VIEW/bin/python -c "import libpressio; print(libpressio.supported_compressors())"
+   $VIEW/bin/python scripts/check-libpressio.py
    ```
 
 5. **Install fpcbench in a virtualenv** on top of Spack's Python, so it sees
@@ -148,6 +164,33 @@ elsewhere.
 
 ### Troubleshooting
 
+#### Recipe fixes in the overlay
+
+These were found on Manjaro (Spack 1.2.2, GCC 16.2.1, Python 3.14) and are
+applied automatically by the overlay in `spack/repo` or by `spack/spack.yaml`.
+They are listed here so you recognize the errors if the overlay is missing
+(check `spack -e fpcbench repo list`) or a newer version brings them back.
+Each could be upstreamed to robertu94/spack_packages (or spack-packages for
+builtin recipes) once tested on more machines.
+
+| Symptom | Cause | Fix (where) |
+|---|---|---|
+| `digitrounding` CMake configure fails, `SPACK_CXX` not set | recipe declares only a C dependency | `depends_on("cxx")` (overlay); also `~digitrounding` by default in `spack.yaml` because the build is untested |
+| `py-numcodecs@0.16.6:` cannot be satisfied | libpressio 1.0.6 `+python` needs it; builtin only has 0.16.5 and `main` | adds the 0.16.6 release (overlay). `@main` would also need `py-meson-python`, which the overlay adds too |
+| `sz@2.1.13` fetch fails, mirror 404 | robertu94's recipe pins a commit that was removed from GitHub | `~sz` in `spack.yaml` (SZ2 is only the legacy baseline) |
+| CMake can't find QoZ although `+qoz` | libpressio's `qoz` dependency only covers `@:1.0.5` | `depends_on("qoz@2025.06.08:", when="@1.0.6:+qoz")` (overlay) |
+| `QoZ_VER_MAJOR` undeclared in libpressio's `qoz.cc` | QoZ 2023.11.07 (robertu94 fork) predates those macros | adds QoZ `2025.06.08` from szcompressor/QoZ, commit `a506cb0` (overlay) |
+| QoZ: `uint32_t`/`std::array` not declared on GCC 15+ | missing `<cstdint>`/`<array>` includes | QoZ recipe adds `-include cstdint -include array` to its C++ flags (overlay) |
+| libpressio Python wrapper: `SWIG_Python_AppendOutput` called with too few arguments | SWIG 4.3 changed that function | `swig@:4.2` (resolves to 4.1.1) for libpressio `@:1.0.6+python` (overlay) |
+
+Doing it by hand instead: `spack edit <package>` opens a recipe in `$EDITOR`
+(set it first, e.g. `export EDITOR=nano`). To change specs of an environment,
+edit its file with `spack -e fpcbench config edit`; `spack change` refuses
+abstract specs. Keep all flags for one package on one spec line: two `qoz`
+specs with different `cxxflags` make concretization fail.
+
+#### Other problems
+
 - `Only external, or concrete, compilers are allowed for the fortran language`:
   Spack found no Fortran compiler, and `zfp` needs one. Install gfortran (see
   the table above: `gcc-fortran` on Arch/Manjaro, `gfortran` on Debian/Ubuntu,
@@ -181,8 +224,17 @@ elsewhere.
         prefix: /usr
   ```
 
-- `spack info libpressio` shows version 0.99.x only: the robertu94 repository
-  is not registered. Check `spack repo list`.
+- `Warning: Error constructing repository '.../environments/fpcbench/repo/spack_repo/fpcbench': No repo.yaml found`
+  while creating the environment: harmless. Spack reads the overlay's relative
+  path once before rewriting it to an absolute one. `spack -e fpcbench repo list`
+  should then show the overlay under this checkout.
+- `spack: command not found`: source `~/spack/share/spack/setup-env.sh` (and
+  add it to `~/.bashrc`, see step 1).
+- `spack info libpressio` shows version 0.99.x only: run it in the
+  environment (`spack -e fpcbench info libpressio`); the robertu94 repository
+  is registered by the environment, not globally.
+- An environment created from an older `spack.yaml` lacks the overlay. Rerun
+  `scripts/setup-spack-env.sh`, or `spack env rm fpcbench` and create it again.
 - `ImportError: libpressio` in the venv: the venv was created from a different
   Python. Recreate it from `$VIEW/bin/python`.
 - A compressor variant fails to build: drop it from `spack/spack.yaml`, then
