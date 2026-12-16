@@ -280,11 +280,52 @@ Experiments:
 fpcbench list                                   # components and presets
 fpcbench run examples/synthetic.yaml --db results.sqlite
 fpcbench run ... --resume <experiment_id>       # skip runs that are already ok
+fpcbench run ... --no-cache                     # recompute runs the store already has (see below)
 fpcbench merge all.sqlite shard-*.sqlite        # combine per-worker databases
 ```
 
 The runner refuses to start with uncommitted changes in this checkout;
 `--allow-dirty` runs anyway and stores the full diff.
+
+### Reusing unchanged runs (cache)
+
+Every `fpcbench run` creates a new experiment, but a run (one field x
+compressor config x bound x repeat) that an earlier experiment in the same
+store already computed is **copied instead of recomputed** when nothing it
+depends on changed. So after a `git pull`, rerunning an experiment only
+recomputes the runs the pull can have affected, and adding a bound or a
+compressor to a YAML only computes the new runs.
+
+A run is reused only if its *result key* matches exactly:
+
+- input field content hash, resolved compressor config hash, bound mode and
+  value, repeat, target-search settings, stage statistics on/off;
+- build id (compressor and LibPressio versions, compile config, hashes of the
+  loaded libraries; NumPy/zstd/libbsc versions for PQE), Python version, CPU
+  architecture, Spack lock hash, thread-count environment variables;
+- a **code fingerprint**: SHA-256 of the fpcbench source files the run can
+  depend on, not the git commit. Every file counts except `report.py`,
+  `cli.py`, `catalog.py` (input files are covered by the field hash) and the
+  other compressor family: PQE runs ignore `backends/pressio.py`, LibPressio
+  runs ignore `pqe/` and `backends/libbsc.py`. PQE components registered from
+  outside the package add their own source file. Docs, experiment YAMLs,
+  scripts and tests never count.
+
+Timings also depend on the machine and on `-j/--threads-per-worker/--pin`
+and the timing iterations. By default (`--cache full`) a run is only reused
+if those match too, so reused timings are as valid as fresh ones. `--cache
+results` also reuses runs computed elsewhere or with other execution
+settings, but copies only sizes, errors and hashes, not timings.
+`--no-cache` (alias `--force`, or `--cache off`) recomputes everything; the
+next cached run can still use those results.
+
+Reused runs are ordinary rows of the new experiment (reports work as usual),
+and the `run_cache` table records for each one the run that computed it
+(`source_run_id`), whether timings were copied, and the keys that were
+compared (`cache_key`, `code_fingerprint` tables hold their full JSON).
+`fpcbench report` says how many runs were reused. Only `ok` runs are reused;
+errors, bound violations and missed targets are always recomputed.
+`scripts/run-first-experiments.sh` takes `CACHE=full|results|off`.
 
 ### Parallel runs and timing
 

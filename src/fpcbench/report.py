@@ -47,8 +47,10 @@ def load_runs(store: ProvenanceStore, experiment_id: str) -> list[dict[str, Any]
     runs = [
         dict(r)
         for r in store.query(
-            "SELECT r.*, f.name AS field, f.locator, f.shape, f.dtype, s.dataset, c.component, c.canonical_json "
+            "SELECT r.*, f.name AS field, f.locator, f.shape, f.dtype, s.dataset, c.component, c.canonical_json, "
+            "rc.source_run_id AS cache_source, rc.timings_reused AS cache_timings_reused "
             "FROM run r JOIN field f ON f.sha256 = r.field_sha256 "
+            "LEFT JOIN run_cache rc ON rc.run_id = r.run_id "
             "LEFT JOIN source_file s ON s.sha256 = f.source_sha256 "
             "JOIN config c ON c.config_hash = r.config_hash WHERE r.experiment_id=? "
             "ORDER BY f.name, r.config_hash, r.eb_mode, r.eb_value, r.repeat",
@@ -175,6 +177,13 @@ def summarize(exp: dict[str, Any], runs: list[dict[str, Any]], hints: dict[str, 
         lines.append("Execution: " + "; ".join(desc) + "."
                      + (" Timings of parallel runs share memory bandwidth and caches with other runs; "
                         "rerun with `--jobs 1` for timing comparisons." if any(w > 1 for w, _, _ in modes) else ""))
+    reused = [r for r in runs if r.get("cache_source")]
+    if reused:
+        no_t = sum(1 for r in reused if not r.get("cache_timings_reused"))
+        lines += ["", f"Cache: {len(reused)} of {len(runs)} runs reused from earlier experiments with identical "
+                  "inputs, configs, builds and relevant code (`run_cache` table points to the computing run)"
+                  + (f"; {no_t} of them without timings (computed on another machine or with other "
+                     "execution settings)." if no_t else ".")]
     errors = [r for r in runs if r["status"] == "error"]
     if errors:
         lines += ["", "## Errors (first line of each distinct message)", ""]

@@ -13,6 +13,9 @@
 #   FPCBENCH_JOBS   worker processes for `fpcbench run` (default: physical
 #                   cores; 1 = serial, for timing comparisons; "all" = every
 #                   logical CPU)
+#   CACHE           full (default): reuse unchanged runs from the store;
+#                   results: also across machines/-j settings, without timings;
+#                   off: recompute everything
 #
 # Uses ./.venv (from scripts/setup-spack-env.sh, sees LibPressio) when it
 # exists, activated or not; VENV_DIR=... overrides. Installs the plot/netcdf
@@ -99,7 +102,7 @@ dirty=()
 for e in "${exps[@]}"; do
   name=$(python -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['name'])" "$e")
   step "Running $name ($e)"
-  fpcbench run "$e" --db "$DB" "${dirty[@]}"
+  fpcbench run "$e" --db "$DB" --cache "${CACHE:-full}" "${dirty[@]}"
   step "Report for $name"
   fpcbench report "$DB" --experiment "$name" --out "$RESULTS/$name"
 done
