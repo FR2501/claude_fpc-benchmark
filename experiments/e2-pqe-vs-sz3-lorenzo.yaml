@@ -1,0 +1,37 @@
+# E2: validate the native PQE pipeline against SZ3 restricted to the same
+# algorithm: first-order Lorenzo, linear quantizer (65536 bins), Huffman, zstd.
+# Expected: close agreement in size and PSNR, not bit-identical output.
+# Known differences: SZ3 predicts and reconstructs in the field's dtype
+# (float32 here) while the reference backend uses float64; SZ3 traverses in
+# blocks (6^3 in 3D, 16^2 in 2D), the reference in anti-diagonal hyperplanes;
+# SZ3's Huffman tree and container format differ from ours. Size ratios
+# within a few percent mean the abstractions reproduce SZ3; larger gaps point
+# at one of these differences and are worth a look.
+name: e2-pqe-vs-sz3-lorenzo
+description: native PQE Lorenzo pipeline vs. SZ3 Lorenzo-only
+datasets:
+  - {ref: "sdrbench:Hurricane-ISABEL/Pf48"}
+  - {ref: "sdrbench:Hurricane-ISABEL/TCf48"}
+  - {ref: "sdrbench:Hurricane-ISABEL/QVAPORf48"}
+  - {ref: "sdrbench:Miranda/density"}
+  - {ref: "sdrbench:Miranda/velocityx"}
+  - {ref: "sdrbench:CESM-ATM/CLDHGH"}
+  - {ref: "sdrbench:CESM-ATM/FLDS"}
+error_bounds:
+  - {mode: rel, value: [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5]}
+repeats: 1
+timing_iterations: 1
+compressors:
+  - name: sz3-lorenzo
+    pressio:
+      compressor_id: sz3
+      compressor_config:
+        sz3:algorithm_str: ALGO_LORENZO_REG
+        sz3:lorenzo: true
+        sz3:lorenzo2: false
+        sz3:regression: false
+        sz3:regression2: false
+        sz3:quant_bin_size: 65536
+  - {name: pqe-lorenzo, preset: pqe/lorenzo-linear-huffman-zstd}
+environment: {threads: 1}
+report: {baseline: sz3-lorenzo, candidate: pqe-lorenzo}

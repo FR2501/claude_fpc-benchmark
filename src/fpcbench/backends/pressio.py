@@ -1,18 +1,23 @@
 """LibPressio adapter (optional dependency).
 
-STATUS: stub. Written against the LibPressio 1.0.x Python API (``libpressio``
-module: ``PressioCompressor.from_config``, ``encode``/``decode``,
-``get_options``, ``get_config``, ``get_compile_config``) but NOT yet exercised
-against a real build: the bindings are not on PyPI and must be built via Spack
-(``libpressio +python``). Tests that need it are skipped when it is missing.
+Written against the LibPressio 1.0.x high-level Python module ``libpressio``
+(``tools/swig/libpressio.py``): ``PressioCompressor(compressor_id,
+early_config, compressor_config, name)``, ``encode``/``decode``,
+``get_options`` (runtime options), ``get_compile_config`` (which holds the
+``pressio:version*`` keys), and ``PressioMetrics(ids, early_config,
+metrics_config, name)``. The unit tests exercise it against a fake module with
+the same surface; tests against a real build are skipped when the bindings are
+missing (they are not on PyPI; build them with Spack ``libpressio +python``).
 
 Design rules this adapter follows:
 - LibPressio's option dict is stored verbatim (``compressor_id``,
   ``early_config``, ``compressor_config``); we do not mirror options in pydantic.
 - Unknown option keys are rejected by checking them against ``get_options()``.
 - Error-bound keys (``pressio:abs``/``rel``/``pw_rel``) are not allowed in the
-  config; the bound is an experiment axis and is set per call.
-- Versions come from the ``pressio:version*`` keys and ``get_compile_config()``,
+  config; the bound is an experiment axis and is set per call. A compressor
+  that does not expose the requested bound key (fpzip and bit grooming take
+  precision knobs instead) raises instead of silently ignoring the bound.
+- Versions come from the ``pressio:version*`` keys of ``get_compile_config()``,
   plus SHA-256 hashes of the loaded LibPressio shared libraries.
 """
 
@@ -108,15 +113,19 @@ class PressioCompressor:
         self.name = name or f"pressio:{self._spec['compressor_id']}"
         self._hash = config_hash(self._resolved)
         self._lp = _require()
-        self._c = self._lp.PressioCompressor.from_config(self._spec)
+        self._c = self._lp.PressioCompressor(
+            self._spec["compressor_id"], self._spec["early_config"], self._spec["compressor_config"], ""
+        )
+        self._option_keys = set(_flatten_keys(self._c.get_options()))
         self._check_options()
 
     def _check_options(self) -> None:
-        opts = self._c.get_options()
-        known = set(_flatten_keys(opts))
-        unknown = [k for k in self._spec["compressor_config"] if k not in known]
+        unknown = [k for k in self._spec["compressor_config"] if k not in self._option_keys]
         if unknown:
             raise ValueError(f"{self._spec['compressor_id']}: unknown options {unknown}")
+
+    def supports(self, eb_mode: str) -> bool:
+        return f"pressio:{eb_mode}" in self._option_keys
 
     # -- Compressor protocol ---------------------------------------------
     def config(self) -> dict[str, Any]:
@@ -126,26 +135,34 @@ class PressioCompressor:
         return self._hash
 
     def versions(self) -> dict[str, Any]:
-        cfg = self._c.get_config()
+        compile_cfg = self._c.get_compile_config()
         vkeys: dict[str, Any] = {}
-        _find_version_keys(cfg, vkeys)
+        _find_version_keys(compile_cfg, vkeys)
         return {
             "compressor_id": self._spec["compressor_id"],
             "pressio_versions": vkeys,
-            "libpressio": getattr(self._lp, "__version__", None),
-            "compile_config": self._c.get_compile_config(),
+            "libpressio": libpressio_version(),
+            "compile_config": compile_cfg,
             "libraries": loaded_libraries(),
         }
 
     def compress(self, x: np.ndarray, eb: ErrorBound) -> Encoded:
-        self._c.set_options({f"pressio:{eb.mode}": float(eb.value)})
-        payload = self._c.encode(np.ascontiguousarray(x))
-        return Encoded(payload=bytes(payload), shape=tuple(x.shape), dtype=x.dtype)
+        key = f"pressio:{eb.mode}"
+        if key not in self._option_keys:
+            raise ValueError(
+                f"{self._spec['compressor_id']} does not take {key}; it has no {eb.mode} error bound "
+                "(precision-based compressors need their own option sweep)"
+            )
+        self._c.set_options({key: float(eb.value)})
+        x = np.ascontiguousarray(x)
+        payload = self._c.encode(x)
+        return Encoded(payload=np.asarray(payload, dtype=np.uint8).tobytes(), shape=tuple(x.shape), dtype=x.dtype)
 
     def decompress(self, enc: Encoded) -> np.ndarray:
         out = np.empty(enc.shape, dtype=enc.dtype)
         comp = np.frombuffer(enc.payload, dtype=np.uint8)
-        return self._c.decode(comp, out)
+        y = self._c.decode(comp, out)
+        return np.asarray(y).reshape(enc.shape)
 
 
 def _flatten_keys(d: Any, prefix: str = "") -> list[str]:
@@ -158,8 +175,18 @@ def _flatten_keys(d: Any, prefix: str = "") -> list[str]:
     return []
 
 
+def libpressio_version() -> str | None:
+    """LibPressio's own version, from the low-level SWIG module."""
+    try:
+        pressio = importlib.import_module("pressio")
+        v = pressio.version()
+        return v.decode() if isinstance(v, bytes) else str(v)
+    except Exception:  # pragma: no cover - depends on the build
+        return None
+
+
 def pressio_metrics(x: np.ndarray, payload: bytes, y: np.ndarray, ids=("error_stat", "size")) -> dict[str, Any]:
     """Run LibPressio metrics on plain arrays (works for our PQE pipelines too)."""
     lp = _require()
-    m = lp.PressioMetrics(list(ids))
-    return dict(m.evaluate(x, np.frombuffer(payload, dtype=np.uint8), y))
+    m = lp.PressioMetrics(list(ids), {}, {}, None)
+    return dict(m.evaluate(np.ascontiguousarray(x), bytes(payload), np.ascontiguousarray(y)))

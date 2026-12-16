@@ -205,3 +205,17 @@ def test_padded_buffer_reads_zero_outside():
     idx = (np.array([0]), np.array([0]))
     assert b.gather(idx, (-1, 0))[0] == 0.0
     assert b.gather(idx)[0] == 1.0
+
+
+def test_zero_predictor_is_direct_quantization():
+    from fpcbench import ErrorBound
+    from fpcbench.factory import make_compressor
+
+    x = np.random.default_rng(5).standard_normal((9, 10, 11)).astype(np.float32)
+    c = make_compressor({"pqe": {"predictor": {"type": "zero"}, "quantizer": {"type": "linear", "bins": 2**24}}})
+    enc = c.compress(x, ErrorBound("abs", 1e-2))
+    y = c.decompress(enc)
+    assert np.abs(y.astype(np.float64) - x).max() <= 1e-2
+    # codes are round(x / 2eb), i.e. the values themselves on the quantization grid
+    q = np.rint(x.astype(np.float64) / 2e-2)
+    assert np.allclose(y, q * 2e-2, atol=1e-6)

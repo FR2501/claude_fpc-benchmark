@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Run the first benchmark experiments end to end: fetch and verify the SDRBench
+# fields they use, run each experiment into one SQLite store, and write a
+# report (CSV, Markdown summary, plots) per experiment.
+#
+# Usage: scripts/run-first-experiments.sh [EXPERIMENT ...]
+#   EXPERIMENT  e1, e2, e3, e4, e4x or a path to an experiment YAML
+#               (default: e4x e4 e1 e2 e3; e4x uses the small xarray fields)
+# Environment:
+#   FPCBENCH_DATA   data root                  (default: ./data)
+#   RESULTS         output directory           (default: ./results)
+#   ALLOW_DIRTY=1   run with uncommitted changes (the diff is stored)
+#
+# Run it from the virtualenv that sees LibPressio (see README, "Installing
+# LibPressio with Spack"). Without LibPressio the native PQE runs still work and
+# every LibPressio run is recorded as an error.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$HERE"
+export FPCBENCH_DATA="${FPCBENCH_DATA:-$HERE/data}"
+RESULTS="${RESULTS:-$HERE/results}"
+DB="$RESULTS/first-experiments.sqlite"
+mkdir -p "$RESULTS"
+
+declare -A FILES=(
+  [e1]=experiments/e1-rd-baseline.yaml
+  [e2]=experiments/e2-pqe-vs-sz3-lorenzo.yaml
+  [e3]=experiments/e3-fixed-psnr.yaml
+  [e4]=experiments/e4-prediction-sdrbench.yaml
+  [e4x]=experiments/e4-prediction-xarray.yaml
+)
+args=("$@")
+[ ${#args[@]} -eq 0 ] && args=(e4x e4 e1 e2 e3)
+exps=()
+for a in "${args[@]}"; do exps+=("${FILES[$a]:-$a}"); done
+
+step() { printf '\n==> %s\n' "$*"; }
+
+step "Checking the Python environment"
+python -c "import fpcbench" 2>/dev/null || { echo "fpcbench is not installed: pip install -e '.[plot,netcdf]'"; exit 1; }
+if python -c "import libpressio" 2>/dev/null; then
+  python -c "import libpressio; print('LibPressio compressors:', ' '.join(libpressio.supported_compressors()))"
+else
+  echo "WARNING: LibPressio Python bindings not found; LibPressio runs will be recorded as errors."
+fi
+if python -c "import libpressio, pytest" 2>/dev/null; then
+  python -m pytest -q tests/test_pressio.py || { echo "LibPressio adapter tests failed; fix before running"; exit 1; }
+fi
+python -c "import matplotlib" 2>/dev/null || echo "WARNING: matplotlib missing, reports will have no plots (pip install -e '.[plot,netcdf]')"
+python -c "import scipy" 2>/dev/null || echo "WARNING: scipy missing, the xarray (netCDF) fields cannot be fetched (pip install -e '.[plot,netcdf]')"
+step "Fetching and verifying dataset fields into $FPCBENCH_DATA"
+for cat in sdrbench xarray; do
+  fpcbench data fetch --catalog "$cat" --for "${exps[@]}"
+done
+if [ -n "$(git status --porcelain -- datasets/)" ] && [ "${ALLOW_DIRTY:-0}" != 1 ]; then
+  echo
+  echo "New checksums were recorded in datasets/*.sha256 (first download on this machine)."
+  echo "Runs refuse uncommitted changes, so commit them first, then re-run this script:"
+  echo "  git add datasets/ && git commit -m 'Record dataset checksums'"
+  exit 2
+fi
+
+dirty=()
+[ "${ALLOW_DIRTY:-0}" = 1 ] && dirty=(--allow-dirty)
+for e in "${exps[@]}"; do
+  name=$(python -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['name'])" "$e")
+  step "Running $name ($e)"
+  fpcbench run "$e" --db "$DB" "${dirty[@]}"
+  step "Report for $name"
+  fpcbench report "$DB" --experiment "$name" --out "$RESULTS/$name"
+done
+
+step "Done"
+echo "Store:   $DB"
+echo "Reports: $RESULTS/<experiment>/summary.md"
+echo "Checksums live in datasets/*.sha256; commit them if they changed."

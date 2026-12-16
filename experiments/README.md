@@ -1,0 +1,126 @@
+# First experiments
+
+Three small experiments that exercise the whole stack (SDRBench fields with
+checksums, LibPressio compressors, the native PQE pipeline, provenance store,
+reports) and each answer one question.
+
+| | Question | Compressors | Fields |
+|---|---|---|---|
+| [E1](e1-rd-baseline.yaml) | Where do the LibPressio compressors sit, and where does a plain Lorenzo PQE pipeline sit among them? | SZ3, QoZ, ZFP, MGARD, SZx, `pqe/lorenzo-linear-huffman-zstd` | 10 fields from Hurricane, Miranda, CESM-ATM; rel 1e-2 to 1e-6 |
+| [E2](e2-pqe-vs-sz3-lorenzo.yaml) | Does the native PQE pipeline reproduce SZ3 when both run the same algorithm? | SZ3 restricted to Lorenzo (no regression, no interpolation) vs. the same PQE preset | 7 fields; rel 1e-2 to 1e-5 |
+| [E3](e3-fixed-psnr.yaml) | How many bits does a MaxAE quantizer waste when the real target is PSNR? | SZ3, ZFP, PQE Lorenzo | 4 fields (3 cropped); PSNR 40 to 100 dB |
+| E4 ([SDRBench](e4-prediction-sdrbench.yaml), [xarray](e4-prediction-xarray.yaml)) | Is prediction useful at all under a pointwise abs bound with a linear quantizer? | Same linear quantizer; predictor zero / Lorenzo / Lorenzo-2 × backend Huffman / Huffman+zstd / fixed-width+zstd | 7 cropped SDRBench fields, or NCEP air + ERA-Interim u, z; rel 1e-1 to 1e-6 |
+
+## Run them
+
+From the virtualenv that sees LibPressio (README, "Installing LibPressio with
+Spack"), with `pip install -e '.[plot]'`:
+
+```bash
+scripts/run-first-experiments.sh            # e4x e4 e1 e2 e3; or name some: e4x e2
+```
+
+`e4x` needs no SDRBench download: it uses two small netCDF files from the
+xarray tutorial data (catalog [`datasets/xarray.yaml`](../datasets/xarray.yaml),
+archive and field checksums pinned), and needs scipy (`.[netcdf]`).
+
+The script
+
+1. downloads the SDRBench archives the experiments need (Hurricane ~1.25 GB,
+   Miranda ~1.87 GB, CESM-ATM ~1.47 GB), extracts only the fields used into
+   `data/sdrbench/<dataset>/`, and deletes the archives;
+2. records the SHA-256 of every archive and field in
+   [`datasets/sdrbench.sha256`](../datasets/sdrbench.sha256) on the first
+   download, then stops so you can commit that file (runs refuse a dirty
+   tree); later fetches and every run verify against it;
+3. runs each experiment into `results/first-experiments.sqlite`;
+4. writes `results/<experiment>/{runs.csv, summary.md, *.png}`.
+
+Single steps:
+
+```bash
+fpcbench data list                                        # catalog, what is present, what is checksummed
+fpcbench data fetch Hurricane-ISABEL Pf48 TCf48           # or: --for experiments/e1-rd-baseline.yaml
+fpcbench data verify                                      # re-hash present files
+fpcbench run experiments/e2-pqe-vs-sz3-lorenzo.yaml --db results/first-experiments.sqlite
+fpcbench report results/first-experiments.sqlite -e e2-pqe-vs-sz3-lorenzo -o results/e2
+```
+
+Rough run times on a laptop, single-threaded: E1 and E2 are dominated by the
+NumPy reference pipeline (a few seconds per 25 M-value field and bound,
+decoding slower than encoding); E3's searches take 10 to 20 compress/decompress
+probes per run. The PQE searches skip the pure-Python Huffman decoder by using
+the encoder's own reconstruction, which a test checks is identical to the
+decoder's output.
+
+## What to look at
+
+**E1** `rate_distortion.png`: PSNR against bits per value per field.
+`summary.md` also lists max error over bound (should be at most 1),
+violations (should be 0) and throughput. Compressors that do not expose
+`pressio:abs` are refused rather than run without a bound: fpzip and bit
+grooming need a native-option sweep (`fpzip:prec`, `bit_grooming:n_sig_digits`),
+which is not built yet.
+
+**E2** `candidate_vs_baseline.png` and the "pqe-lorenzo vs. sz3-lorenzo" table:
+size ratio and PSNR difference per field and bound. Agreement should be close
+but not exact, because
+
+- SZ3 predicts and reconstructs in the field's dtype (float32 for Hurricane
+  and CESM), the reference backend in float64;
+- SZ3 walks the field block by block (6³ in 3D, 16² in 2D), the reference in
+  anti-diagonal hyperplanes; prediction is the same Lorenzo stencil on
+  reconstructed values, but block boundaries may be handled differently;
+- Huffman tree construction and container formats differ (headers, how
+  outliers are stored).
+
+Size ratios within a few percent mean the PQE abstractions reproduce SZ3. A
+larger, systematic gap is a finding to chase before building new stages on
+top.
+
+**E3** `fixed_psnr.png` and the "Fixed-PSNR targets" table. For each target:
+`convert` (SZ3's closed-form PSNR to abs bound, which assumes errors uniform in
+[-eb, eb]) versus `search` (bisection to the loosest bound meeting the target
+on that field). Columns: overshoot of each (achieved minus target PSNR), the
+bound ratio, and the bit-rate saving of search over convert. Expect large
+savings for ZFP (its errors are far below its tolerance) and at low PSNR for
+prediction-based compressors (most codes are zero, so the error is the
+prediction residual, not uniform). `convert` can also *miss* a target
+(`status = target_missed`) when the errors pile up near ±eb. This is the
+baseline an L2-targeted quantizer has to beat: it should reach the target in
+one shot, with at most search's rate.
+
+**E4** `prediction_grid.png` (rows: fields; columns: backends, then the
+order-0 entropy of the codes; lines: predictors) and the "Bits per value by
+predictor and backend" table with the best arm per row. All arms share one
+linear quantizer with 2^24 bins, so direct quantization never runs out of
+codes and the arms differ only in what is quantized and how codes are coded.
+How to read it:
+
+- *H0 column*: the coder-independent rate. If Lorenzo's H0 is below zero's,
+  prediction concentrates the code distribution.
+- *Huffman alone*: costs at least 1 bit per value, so at loose bounds it hides
+  how good the predictor is (H0 can be far below 1).
+- *+ zstd*: zstd models runs and repeats. Direct quantization of a smooth
+  field at a loose bound produces long runs of identical codes, which zstd
+  exploits as an implicit "previous value" predictor. A zero-predictor win that
+  appears only with zstd at loose bounds comes from that, not from the
+  quantizer.
+- *fixed + zstd*: no entropy coder, so zstd sees every code at 32 bits
+  (2^24 bins). This is the same for all predictors, but it penalises sparse
+  code distributions less than Huffman does.
+
+The xarray fields are int16-packed in the source file (air on a 0.01 K grid,
+u on a ~0.0016 m/s grid), so the tightest bounds approach lossless coding of
+that grid. Results from this sandbox (no SDRBench access) are in
+[`results/e4-prediction-xarray/`](results/e4-prediction-xarray/).
+
+## Provenance
+
+Every run row links the field's content hash, its source file's hash (and the
+catalog checksum it was verified against), the fully resolved compressor
+config, the build (LibPressio and plugin versions, shared-library hashes),
+the code version (git commit, plus the diff if dirty) and the machine
+environment. Cropped fields (`subset`) are distinct fields with their own
+hash and a locator naming the crop. The experiment's spec hash leaves out
+machine-local paths, so the same experiment hashes the same on every machine.

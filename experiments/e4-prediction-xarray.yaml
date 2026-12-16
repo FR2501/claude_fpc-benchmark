@@ -1,0 +1,47 @@
+# E4 (xarray fields): is prediction useful under a pointwise absolute error bound?
+#
+# Every arm uses the same linear quantizer (bins = 2^24, so direct quantization
+# of the values themselves never runs out of codes) and differs only in
+#   predictor: zero (direct quantization, no decorrelation), Lorenzo order 1,
+#              Lorenzo order 2 -- all closed loop on reconstructed values;
+#   backend:   Huffman alone, Huffman + zstd, fixed-width codes + zstd.
+# Bounds are value-range relative (rel), i.e. an abs bound of rel * (max - min)
+# per field, swept from loose to tight. stage:code_entropy_bits is the order-0
+# entropy of the codes, the coder-independent rate of each predictor.
+# Reading: if Lorenzo beats zero in every backend, prediction pays; if zero wins
+# only with zstd at loose bounds, the win comes from zstd's run/context
+# modelling of mostly-identical codes, not from the quantizer.
+# (Interpolation predictors are not in the framework yet.)
+name: e4-prediction-xarray
+description: value of prediction under abs bounds, same linear quantizer, three backends
+datasets:
+  - {ref: "xarray:ncep-air/air"}
+  - {ref: "xarray:era-interim/u"}
+  - {ref: "xarray:era-interim/z"}
+error_bounds:
+  - {mode: rel, value: [1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3, 3.0e-4, 1.0e-4, 1.0e-5]}
+repeats: 1
+timing_iterations: 1
+warmup: false
+stage_stats: true
+compressors:
+  - name: "zero | huffman"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: none}}
+  - name: "zero | huffman+zstd"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: zstd, level: 3}}
+  - name: "zero | fixed+zstd"
+    pqe: {predictor: {type: zero}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: zstd, level: 3}}
+  - name: "lorenzo | huffman"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: none}}
+  - name: "lorenzo | huffman+zstd"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: zstd, level: 3}}
+  - name: "lorenzo | fixed+zstd"
+    pqe: {predictor: {type: lorenzo, order: 1}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: zstd, level: 3}}
+  - name: "lorenzo2 | huffman"
+    pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: none}}
+  - name: "lorenzo2 | huffman+zstd"
+    pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: huffman}, lossless: {type: zstd, level: 3}}
+  - name: "lorenzo2 | fixed+zstd"
+    pqe: {predictor: {type: lorenzo, order: 2}, quantizer: {type: linear, bins: 16777216}, traversal: {type: hyperplane}, coder: {type: fixed}, lossless: {type: zstd, level: 3}}
+environment: {threads: 1}
+report: {series_sep: " | "}

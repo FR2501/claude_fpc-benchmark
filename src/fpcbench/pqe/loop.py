@@ -119,6 +119,8 @@ class PQLoop(Stage[Field, QuantCodes]):
                 h.on_wave(wave, value, pred, b, c, r)
         for h in self.hooks:
             h.on_end()
+        #: Encoder-side reconstruction (what the decoder will produce), for fast probing.
+        self.last_reconstruction = recon.interior.copy()
         outliers = np.ascontiguousarray(data[codes == OUTLIER])
         side = dict(x.side_info)
         side["predictor_state"] = state_bytes
