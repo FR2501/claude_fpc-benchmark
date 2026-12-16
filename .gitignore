@@ -6,5 +6,5 @@ dist/
 *.sqlite
 *.sqlite-*
 .venv/
-data/
-results/
+/data/
+/results/
