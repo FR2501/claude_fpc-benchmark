@@ -8,11 +8,16 @@ from abc import ABC, abstractmethod
 import numpy as np
 from pydantic import Field as PydField
 
-from fpcbench.pqe.types import OUTLIER, Bound
+from fpcbench.pqe.types import OUTLIER, Bound, StageContext
 from fpcbench.registry import Component, ComponentConfig, register
 
 
 class Quantizer(Component, ABC):
+    def begin(self, ctx: StageContext) -> None:
+        """Called by the encoder loop before the first wave of each field.
+        Encoder-side state (e.g. an adaptive rate model) is reset here; the
+        decoder never calls it, so such state must not affect decoding."""
+
     @abstractmethod
     def quantize(
         self, value: np.ndarray, pred: np.ndarray, bound: Bound

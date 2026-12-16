@@ -1,6 +1,6 @@
 """PQE (predictor / quantizer / entropy coder) components, NumPy reference backend."""
 
-from fpcbench.pqe import bounds, coders, lossless, predictor, quantizer, state, traversal  # noqa: F401  (registration)
+from fpcbench.pqe import bounds, coders, l2, lossless, predictor, quantizer, state, traversal  # noqa: F401  (registration)
 from fpcbench.pqe.hooks import PQStats
 from fpcbench.pqe.loop import LoopHook, PQLoop
 from fpcbench.pqe.pipeline import PQEPipeline, PQEPipelineConfig
