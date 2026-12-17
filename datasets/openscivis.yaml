@@ -1,0 +1,179 @@
+# Open SciVis Datasets (https://klacansky.com/open-scivis-datasets; metadata from
+# github.com/sci-visus/open-scivis-datasets commit fd9a0c3565ec): the float32/float64 volumes only
+# (the other 45 are uint8/uint16/int16 CT/MRI scans). Raw little-endian files, one per dataset;
+# the metadata 'size' is fastest-first (x, y, z), so shape here is its reverse (C order).
+# The provider's sha512 is checked on download; sha256 trust-on-first-use (openscivis.sha256).
+# Licenses/acknowledgements differ per dataset (source field). Several are huge (dns 966 GB,
+# isotropic_pressure and rotstrat_temperature 275 GB each); fetch only what you need.
+catalog: openscivis
+schema_version: 1
+datasets:
+  dns:
+    description: 'Turbulent Channel Flow (Simulation): A pressure field of a direct numerical simulation of fully developed flow at different Reynolds numbers in a plane channel have been performed with
+      POONGBACK code which uses the spectral numerical method of Kim, Moin and Moser (J. Fluid Mech. vol 177, page 133).'
+    source: Myoungkyu Lee and Robert D. Moser. Direct numerical simulation of turbulent channel flow up to Re_tau = 5200, Journal of Fluid Mechanics, 2015, vol. 774, pp. 395-415
+    archive: http://klacansky.com/open-scivis-datasets/dns/dns_10240x7680x1536_float64.raw
+    archive_size_note: 966.37 GB (raw file, no archive)
+    archive_sha512: 12923141c4195db5f91a9a288fbea85d26572373fa236a4185870617e369d23876ef23e6213f788b4456b7ae098e2ec9b572d4a8809891dd0d872124c2cfb997
+    format: raw
+    kind: grid
+    dtype: float64
+    shape:
+    - 1536
+    - 7680
+    - 10240
+    fields:
+      dns: dns_10240x7680x1536_float64.raw
+  duct:
+    description: 'Duct Flow (Simulation): A wall-bounded flow in a duct.'
+    source: Marco Atzori, Ricardo Vinuesa, Adrián Lozano-Durán, and Philipp Schlatter. This work was supported by grants from the Swedish Foundation for Strategic Research, project “In-Situ Big Data Analysis
+      for Flow and Climate Simulations” (Ref. number BD15-0082) and from the Knut and Alice Wallenberg Foundation. The simulation were performed on resources provided by the Swedish National Infrastructure
+      for Computing (SNIC).
+    archive: http://klacansky.com/open-scivis-datasets/duct/duct_193x194x1000_float32.raw
+    archive_size_note: 0.15 GB (raw file, no archive)
+    archive_sha512: 18bc15ddbd477643460b4ff3e9303a7cbd5a87789605305d29e14f76019a13619821d2d823b0f59321b5c36dbaef019cf4127182bfaba87e87e42b33939a677c
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 1000
+    - 194
+    - 193
+    fields:
+      duct: duct_193x194x1000_float32.raw
+  hcci_oh:
+    description: 'Homogeneous Charge Compression Ignition OH (Simulation): The first timestep of direct numerical simulation of an autoignition phenomena in stratified dimethyl-ether/air turbulent mixtures.'
+    source: Gaurav Bansal, Ajith Mascarenhas, and Jacqueline H. Chen.
+    archive: http://klacansky.com/open-scivis-datasets/hcci_oh/hcci_oh_560x560x560_float32.raw
+    archive_size_note: 0.70 GB (raw file, no archive)
+    archive_sha512: 4d04ef902538c42e0dfce7c3ed873ef2d3952d3369db9a1f6bf551f51bf50fa65523eab01770daf84a80bbdf2b58d023ca2411838dbfee8a2fffb9b3f6c1fbb7
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 560
+    - 560
+    - 560
+    fields:
+      hcci_oh: hcci_oh_560x560x560_float32.raw
+  isotropic_pressure:
+    description: 'Forced Isotropic Turbulence (Simulation): Pressure field of a direct numerical simulation of forced isotropic turbulence.'
+    source: The Johns Hopkins Turbulence Databases; Yeung, P.K., D.A. Donzis, and K.R. Sreenivasan. (2012) Dissipation, enstrophy and pressure statistics in turbulence simulations at high Reynolds numbers.
+      Journal of Fluid Mechanics 700, 5-15.
+    archive: http://klacansky.com/open-scivis-datasets/isotropic_pressure/isotropic_pressure_4096x4096x4096_float32.raw
+    archive_size_note: 274.88 GB (raw file, no archive)
+    archive_sha512: 742831ea384d7dd30fcbfce0383959d3389761a1612acacabbaa2d8532bfc734d32169dce89acaad5ba72185d465eceb62a8b8dfb60c48eeb403810bd98c8a3d
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 4096
+    - 4096
+    - 4096
+    fields:
+      isotropic_pressure: isotropic_pressure_4096x4096x4096_float32.raw
+  jicf_q:
+    description: 'Jet In Crossflow (Simulation): Q-criterion of a jet in crossflow created by a direct numerical simulation.'
+    source: 'Computational support and resources were provided by the National Center for Computational Sciences at Oak Ridge National Laboratory, which is supported by the Office of Science of the US Department
+      of Energy under contract DE-AC05-00OR22725. The work at NREL was supported by the US Department of Energy under contract DE-AC36-08-GO28308 with the National Renewable Energy Laboratory. The work
+      at Sandia National Laboratories was supported by the Division of Chemical Sciences, Geosciences, and Biosciences, Office of Basic Energy Sciences of the US Department of Energy and by the US Department
+      of Energy SciDAC Program. SNL is a multiprogramme laboratory operated by Sandia Corporation, a Lockheed Martin Company, for the US DOE under contract DE-AC04-94AL85000. The work at SINTEF was produced
+      with support from Gassnova through the BIGH2/SP2 project and from the BIGCCS Centre, performed under the Norwegian research programme Centres for Environment-Friendly Energy Research (FME). The authors
+      acknowledge the following partners for their contributions: Aker Solutions, ConocoPhillips, Det Norske Veritas, Gassco, Hydro, Shell, Statoil, TOTAL, GDF SUEZ and the Research Council of Norway (193816/S60).'
+    archive: http://klacansky.com/open-scivis-datasets/jicf_q/jicf_q_1408x1080x1100_float32.raw
+    archive_size_note: 6.69 GB (raw file, no archive)
+    archive_sha512: dd9794a7f7247c26d9302f3e424f481551a1b27eb1851aa39618a49f1419713f6cf99a9e3989a15d1c5d6771da276a1e7f4ba089afce6964b8fd5198ba744616
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 1100
+    - 1080
+    - 1408
+    fields:
+      jicf_q: jicf_q_1408x1080x1100_float32.raw
+  magnetic_reconnection:
+    description: 'Magnetic Reconnection Simulation (Simulation): A single time step from a computational simulation of magnetic reconnection.'
+    source: Bill Daughton (LANL) and Berk Geveci (KitWare). Please acknowledge paper http://arxiv.org/abs/1405.4040.
+    archive: http://klacansky.com/open-scivis-datasets/magnetic_reconnection/magnetic_reconnection_512x512x512_float32.raw
+    archive_size_note: 0.54 GB (raw file, no archive)
+    archive_sha512: 16c663b89799e58292eea0f83c9f07f340f52283af2cdb8c72aa28a9e6368876f60415dc6b2dfe11b53f2efb050b703131d2995e589f857b52c6a6807ea22a13
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 512
+    - 512
+    - 512
+    fields:
+      magnetic_reconnection: magnetic_reconnection_512x512x512_float32.raw
+  miranda:
+    description: 'Rayleigh-Taylor Instability (Simulation): A time step of a density field in a simulation of the mixing transition in Rayleigh-Taylor instability.'
+    source: Andrew W. Cook, William Cabot, and Paul L. Miller
+    archive: http://klacansky.com/open-scivis-datasets/miranda/miranda_1024x1024x1024_float32.raw
+    archive_size_note: 4.29 GB (raw file, no archive)
+    archive_sha512: 10293da1c0b6e5e86cbae3534f55209bb2b218e2a3d93a4175464458ead1592bea0eae970751128587c7734bfc6b2d3370c2d1b5ddd600d3b925fd0f38739f66
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 1024
+    - 1024
+    - 1024
+    fields:
+      miranda: miranda_1024x1024x1024_float32.raw
+  rotstrat_temperature:
+    description: 'Rotating Stratified Turbulence (Simulation): Temperature field of a direct numerical simulation of rotating stratified turbulence.'
+    source: The Johns Hopkins Turbulence Databases; Rosenberg, D., A. Pouquet, R. Marino, and P.D. Mininni. (2015) Evidence for Bolgiano-Obukhov scaling in rotating stratified turbulence using high-resolution
+      direct numerical simulations. Physics of Fluids 27, 055105.
+    archive: http://klacansky.com/open-scivis-datasets/rotstrat_temperature/rotstrat_temperature_4096x4096x4096_float32.raw
+    archive_size_note: 274.88 GB (raw file, no archive)
+    archive_sha512: 582d56df9be44d5d008f0df80ab61278f9edd8864da166653c4781c76fead4b5d35e6477210c78c85083f41f45438ad30898b7c8894964d08ab215a44c942d78
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 4096
+    - 4096
+    - 4096
+    fields:
+      rotstrat_temperature: rotstrat_temperature_4096x4096x4096_float32.raw
+  synthetic_truss_with_five_defects:
+    description: 'Synthetic Truss Scan (CT): A simulated CT scan of a 8x8x8 octet truss with five defects on the front side of the object. The defects are bent strut, broken strut, missing strut, dross,
+      and thin strut.'
+    source: The CAD meshes can be found here https://data-science.llnl.gov/open-data-initiative. The dataset is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International Public
+      License. Copyright (c) 2022, Lawrence Livermore National Security, LLC. Produced at the Lawrence Livermore National Laboratory. Written by Haichao Miao. Release number - LLNL-MISC-833578. All rights
+      reserved. This work was produced under the auspices of the U.S. Department of Energy by Lawrence Livermore National Laboratory under Contract DE-AC52-07NA27344. This work was prepared as an account
+      of work sponsored by an agency of the United States Government. Neither the United States Government nor Lawrence Livermore National Security, LLC, nor any of their employees makes any warranty, expressed
+      or implied, or assumes any legal liability or responsibility for the accuracy, completeness, or usefulness of any information, apparatus, product, or process disclosed, or represents that its use
+      would not infringe privately owned rights. Reference herein to any specific commercial product, process, or service by trade name, trademark, manufacturer, or otherwise does not necessarily constitute
+      or imply its endorsement, recommendation, or favoring by the United States Government or Lawrence Livermore National Security, LLC. The views and opinions of authors expressed herein do not necessarily
+      state or reflect those of the United States Government or Lawrence Livermore National Security, LLC, and shall not be used for advertising or product endorsement purposes.
+    archive: http://klacansky.com/open-scivis-datasets/synthetic_truss_with_five_defects/synthetic_truss_with_five_defects_1200x1200x1200_float32.raw
+    archive_size_note: 6.91 GB (raw file, no archive)
+    archive_sha512: d0ec896ce2d792be8e0183836998232b8c1668b6f6fc97f12aa121bba679af7b3e3f71a24a92e52562e39459225533df3a5bbde58e9cc69c9158655055d5e3e5
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 1200
+    - 1200
+    - 1200
+    fields:
+      synthetic_truss_with_five_defects: synthetic_truss_with_five_defects_1200x1200x1200_float32.raw
+  tacc_turbulence:
+    description: 'Isotropic Turbulence (Simulation): The dataset represents a time step from an isotropic turbulence simulation. A single variable, enstrophy, is represented on a Cartesian grid.'
+    source: Dataset provided by Gregory D. Abram and Gregory P. Johnson, Texas Advanced Computing Center, The University of Texas at Austin. Simulation by Diego A. Donzis, Texas A&M University, P.K. Yeung,
+      Georgia Tech.
+    archive: http://klacansky.com/open-scivis-datasets/tacc_turbulence/tacc_turbulence_256x256x256_float32.raw
+    archive_size_note: 0.07 GB (raw file, no archive)
+    archive_sha512: 2206fc1368064e62a752cea90b3932289a26606a3b1552b945745f3c1c57ded867ec8b28daa1d05bfd20438c8c3fa95460a43c37f086aaffea1f5b5742b72580
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 256
+    - 256
+    - 256
+    fields:
+      tacc_turbulence: tacc_turbulence_256x256x256_float32.raw
