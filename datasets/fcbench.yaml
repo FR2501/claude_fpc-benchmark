@@ -1,0 +1,423 @@
+# FCBench (Chen et al., "FCBench: Cross-Domain Benchmarking of Lossless Compression
+# for Floating-Point Data", PVLDB 17(6), 2024): 33 raw little-endian arrays from HPC,
+# time series, observation and database domains, distributed on Google Drive
+# (https://github.com/hipdac-lab/FCBench, README file ids; commit aba31b5).
+# Names, dtypes and shapes from that repo's scripts/testfiles.cfg (C order). Each
+# dataset is one raw file (format: raw): the download IS the field file.
+#
+# Checked when this was written: the direct-download URL form starts a plain file
+# download (tried for hst-wfc3-ir). Not checked: that every file is a headerless
+# C-order array of exactly the listed size (fetch checks the size). Checksums are
+# trust-on-first-use (fcbench.sha256, filled on first fetch; commit it). Licenses follow the original sources (see
+# datasets/README.md); several Kaggle-derived sets carry Kaggle terms.
+catalog: fcbench
+schema_version: 1
+datasets:
+  msg-bt:
+    description: 'FCBench HPC: msg-bt'
+    archive: https://drive.usercontent.google.com/download?id=15S7iTr_Yoo6oVv5TOemah0wP1K7VX5R1&export=download&confirm=t
+    archive_size_note: 266 MB (raw file, no archive)
+    format: raw
+    kind: list
+    dtype: float64
+    shape:
+    - 33298679
+    note: 'Burtscher FPdouble set: NAS Parallel Benchmark BT MPI message values (1D trace).'
+    fields:
+      msg-bt: msg_bt_f64
+  num-brain:
+    description: 'FCBench HPC: num-brain'
+    archive: https://drive.usercontent.google.com/download?id=1D2WEJonO3GWQwAQxSokO6Pn4kffalhCy&export=download&confirm=t
+    archive_size_note: 142 MB (raw file, no archive)
+    format: raw
+    kind: list
+    dtype: float64
+    shape:
+    - 17730000
+    note: 'Burtscher FPdouble set: brain-impact simulation velocity field, flattened (1D).'
+    fields:
+      num-brain: num_brain_f64
+  num-control:
+    description: 'FCBench HPC: num-control'
+    archive: https://drive.usercontent.google.com/download?id=13Lpx_S0W4K5hBMOvyW61PFUOv9BXGOMN&export=download&confirm=t
+    archive_size_note: 160 MB (raw file, no archive)
+    format: raw
+    kind: list
+    dtype: float64
+    shape:
+    - 19938093
+    note: 'Burtscher FPdouble set: control vector between minimization steps of a weather-satellite data assimilation (1D).'
+    fields:
+      num-control: num_control_f64
+  rsim:
+    description: 'FCBench HPC: rsim'
+    archive: https://drive.usercontent.google.com/download?id=1C6opL2ZyJyU4074uc9T9eJBnyTvhW16-&export=download&confirm=t
+    archive_size_note: 94 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 2048
+    - 11509
+    fields:
+      rsim: rsim_f32
+  astro-mhd:
+    description: 'FCBench HPC: astro-mhd'
+    archive: https://drive.usercontent.google.com/download?id=1gp2pUEtr8FP3g7hbu4EhDYtTyg2eVoBr&export=download&confirm=t
+    archive_size_note: 548 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float64
+    shape:
+    - 130
+    - 514
+    - 1026
+    fields:
+      astro-mhd: astro_mhd_f64
+  astro-pt:
+    description: 'FCBench HPC: astro-pt'
+    archive: https://drive.usercontent.google.com/download?id=1ZI6h-8OOW2h7DG9L4P9tIGrUo_KBMH2R&export=download&confirm=t
+    archive_size_note: 671 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float64
+    shape:
+    - 512
+    - 256
+    - 640
+    fields:
+      astro-pt: astro_pt_f64
+  miranda3d:
+    description: 'FCBench HPC: miranda3d'
+    archive: https://drive.usercontent.google.com/download?id=1jTCH1i_1w_zGvfBydT1Ac-kJK-H4DZHS&export=download&confirm=t
+    archive_size_note: 4,295 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 1024
+    - 1024
+    - 1024
+    note: Miranda 1024^3 float32 (open-scivis-datasets copy); not the SDRBench Miranda sets.
+    fields:
+      miranda3d: miranda3d_f32
+  turbulence:
+    description: 'FCBench HPC: turbulence'
+    archive: https://drive.usercontent.google.com/download?id=11MNFi9pGpU9IDw1QSZrA-y2oY5xPNyzs&export=download&confirm=t
+    archive_size_note: 67 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 256
+    - 256
+    - 256
+    note: open-scivis-datasets turbulence 256^3 float32.
+    fields:
+      turbulence: turbulence_f32
+  wave:
+    description: 'FCBench HPC: wave'
+    archive: https://drive.usercontent.google.com/download?id=1jokNzOoEHOrXpCw8glhGzA_1lJxedKx2&export=download&confirm=t
+    archive_size_note: 537 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 512
+    - 512
+    - 512
+    fields:
+      wave: wave_f32
+  hurricane:
+    description: 'FCBench HPC: hurricane'
+    archive: https://drive.usercontent.google.com/download?id=1h48gO2JNCNWMVaEPsIHPBkNllgtHDzcf&export=download&confirm=t
+    archive_size_note: 100 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 100
+    - 500
+    - 500
+    note: Hurricane Isabel 100x500x500 float32 (an SDRBench field, file h3d_temp_f32); duplicates sdrbench:Hurricane-ISABEL/TCf48 if bit-identical (check the checksum).
+    fields:
+      hurricane: h3d_temp_f32
+  citytemp:
+    description: 'FCBench time series: citytemp'
+    archive: https://drive.usercontent.google.com/download?id=1S6MN7A0BxbQJ0MWZWF7HPdFn2-O6fLlb&export=download&confirm=t
+    archive_size_note: 12 MB (raw file, no archive)
+    format: raw
+    kind: series
+    dtype: float32
+    shape:
+    - 2906326
+    fields:
+      citytemp: citytemp_f32
+  ts-gas:
+    description: 'FCBench time series: ts-gas'
+    archive: https://drive.usercontent.google.com/download?id=1P2rLx16bVLJZEdnwGYipXk0aHlkOJtQl&export=download&confirm=t
+    archive_size_note: 307 MB (raw file, no archive)
+    format: raw
+    kind: series
+    dtype: float32
+    shape:
+    - 76863200
+    fields:
+      ts-gas: ts_gas_f32
+  phone-gyro:
+    description: 'FCBench time series: phone-gyro'
+    archive: https://drive.usercontent.google.com/download?id=18WPrgYKUKg1vOuKatDgAQu7_2iDQ6EnK&export=download&confirm=t
+    archive_size_note: 334 MB (raw file, no archive)
+    format: raw
+    kind: series
+    dtype: float64
+    shape:
+    - 13932632
+    - 3
+    note: 'Shape (time, channel): x, y, z interleaved per row.'
+    fields:
+      phone-gyro: phone_gyro_f64
+  wesad-chest:
+    description: 'FCBench time series: wesad-chest'
+    archive: https://drive.usercontent.google.com/download?id=1v1Mz4ka_kmwFF5Bcb7QXg8pAYZ43_Ptv&export=download&confirm=t
+    archive_size_note: 272 MB (raw file, no archive)
+    format: raw
+    kind: series
+    dtype: float64
+    shape:
+    - 4255300
+    - 8
+    note: 'Shape (time, channel): 8 chest-sensor channels interleaved per row.'
+    fields:
+      wesad-chest: wesad_chest_f64
+  jane-street:
+    description: 'FCBench time series: jane-street'
+    archive: https://drive.usercontent.google.com/download?id=19JQgBJaLeHBaCV6G-Tcpqye8BQVWlqFt&export=download&confirm=t
+    archive_size_note: 1,811 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float64
+    shape:
+    - 1664520
+    - 136
+    note: Kaggle competition data; the competition rules restrict use. 136 feature columns.
+    fields:
+      jane-street: jane_street_f64
+  nyc-taxi:
+    description: 'FCBench time series: nyc-taxi'
+    archive: https://drive.usercontent.google.com/download?id=1ODXvl_gsohxv4z29aNfL0gk458fiZYYO&export=download&confirm=t
+    archive_size_note: 714 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float64
+    shape:
+    - 12744846
+    - 7
+    fields:
+      nyc-taxi: nyc_taxi2015_f64
+  gas-price:
+    description: 'FCBench time series: gas-price'
+    archive: https://drive.usercontent.google.com/download?id=1n4ihLBaIbQji2iMjlAzTDL1_ryhG6E5z&export=download&confirm=t
+    archive_size_note: 887 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float64
+    shape:
+    - 36942486
+    - 3
+    fields:
+      gas-price: spain_gas_price_f64
+  solar-wind:
+    description: 'FCBench time series: solar-wind'
+    archive: https://drive.usercontent.google.com/download?id=1sVAEV0wLdfrrXFm6uQKvYU0412vKlaQa&export=download&confirm=t
+    archive_size_note: 424 MB (raw file, no archive)
+    format: raw
+    kind: series
+    dtype: float32
+    shape:
+    - 7571081
+    - 14
+    note: 'Shape (time, column): 14 columns interleaved per row.'
+    fields:
+      solar-wind: solar_wind_f32
+  acs-wht:
+    description: 'FCBench observation: acs-wht'
+    archive: https://drive.usercontent.google.com/download?id=1i0AK1sLjYBnISDU9e8_FbV0OsowExHV3&export=download&confirm=t
+    archive_size_note: 225 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 7500
+    - 7500
+    fields:
+      acs-wht: acs_wht_f32
+  hdr-night:
+    description: 'FCBench observation: hdr-night'
+    archive: https://drive.usercontent.google.com/download?id=1zgHWgF3xYTeQXHY04P6vewcgzMgsQQrZ&export=download&confirm=t
+    archive_size_note: 537 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 8192
+    - 16384
+    fields:
+      hdr-night: hdr_night_f32
+  hdr-palermo:
+    description: 'FCBench observation: hdr-palermo'
+    archive: https://drive.usercontent.google.com/download?id=1d624EAKKy9KoZ1g2exRy9v6BaHM18GKH&export=download&confirm=t
+    archive_size_note: 843 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 10268
+    - 20536
+    fields:
+      hdr-palermo: hdr_palermo_f32
+  hst-wfc3-uvis:
+    description: 'FCBench observation: hst-wfc3-uvis'
+    archive: https://drive.usercontent.google.com/download?id=11CSs6GMg6H_IIXGd_Rzrg6AjbC4fNLrB&export=download&confirm=t
+    archive_size_note: 109 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 5329
+    - 5110
+    fields:
+      hst-wfc3-uvis: hst_wfc3_uvis_f32
+  hst-wfc3-ir:
+    description: 'FCBench observation: hst-wfc3-ir'
+    archive: https://drive.usercontent.google.com/download?id=1IqngOcGb-Kd8_3qevjwIp3oR88xHTJLM&export=download&confirm=t
+    archive_size_note: 24 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 2484
+    - 2417
+    fields:
+      hst-wfc3-ir: hst_wfc3_ir_f32
+  spitzer-irac:
+    description: 'FCBench observation: spitzer-irac'
+    archive: https://drive.usercontent.google.com/download?id=167QBkioAKm0lDUn9PaVsCG-5mPxpawSI&export=download&confirm=t
+    archive_size_note: 165 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 6456
+    - 6389
+    fields:
+      spitzer-irac: spitzer_irac_f32
+  g24-78-usb:
+    description: 'FCBench observation: g24-78-usb'
+    archive: https://drive.usercontent.google.com/download?id=12zF9g7oWo9kkIB0Y0QtOWBW0dZt2J_2Q&export=download&confirm=t
+    archive_size_note: 1,336 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 2426
+    - 371
+    - 371
+    fields:
+      g24-78-usb: g24_78_usb2_f32
+  jws-mirimage:
+    description: 'FCBench observation: jws-mirimage'
+    archive: https://drive.usercontent.google.com/download?id=1SIB0wg5SmH0L3i8neoIwLHazuykwcNYK&export=download&confirm=t
+    archive_size_note: 169 MB (raw file, no archive)
+    format: raw
+    kind: grid
+    dtype: float32
+    shape:
+    - 40
+    - 1024
+    - 1032
+    fields:
+      jws-mirimage: jw_mirimage_f32
+  tpcH-order:
+    description: 'FCBench database: tpcH-order'
+    archive: https://drive.usercontent.google.com/download?id=1BFbsUJjt9nS1n9wIFAEng07Mpgyozjgz&export=download&confirm=t
+    archive_size_note: 120 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float64
+    shape:
+    - 15000000
+    fields:
+      tpcH-order: tpch_order_f64
+  tpcxBB-store:
+    description: 'FCBench database: tpcxBB-store'
+    archive: https://drive.usercontent.google.com/download?id=1QIAtpHc-WLVHa5KFj2UgzcGS9tHIv6L1&export=download&confirm=t
+    archive_size_note: 790 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float64
+    shape:
+    - 8228343
+    - 12
+    fields:
+      tpcxBB-store: tpcxbb_store_f64
+  tpcxBB-web:
+    description: 'FCBench database: tpcxBB-web'
+    archive: https://drive.usercontent.google.com/download?id=1TVdj2kirdpIShuFMnfKUWBowMyeiC3_w&export=download&confirm=t
+    archive_size_note: 987 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float64
+    shape:
+    - 8223189
+    - 15
+    fields:
+      tpcxBB-web: tpcxbb_web_f64
+  tpcH-lineitem:
+    description: 'FCBench database: tpcH-lineitem'
+    archive: https://drive.usercontent.google.com/download?id=1RNU6Xg7tSei34bS8fAVRTRU_jpVYcmGK&export=download&confirm=t
+    archive_size_note: 960 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float32
+    shape:
+    - 59986051
+    - 4
+    fields:
+      tpcH-lineitem: tpch_lineitem_f32
+  tpcDS-catalog:
+    description: 'FCBench database: tpcDS-catalog'
+    archive: https://drive.usercontent.google.com/download?id=1W_wDxENpUOZ-uIyAmZfhu-2Pr4Z1VP_s&export=download&confirm=t
+    archive_size_note: 173 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float32
+    shape:
+    - 2880058
+    - 15
+    fields:
+      tpcDS-catalog: tpcds_catalog_f32
+  tpcDS-store:
+    description: 'FCBench database: tpcDS-store'
+    archive: https://drive.usercontent.google.com/download?id=1L-ED3uP1oXFzoVLYJ17EvEq7ObqYhT7k&export=download&confirm=t
+    archive_size_note: 277 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float32
+    shape:
+    - 5760749
+    - 12
+    fields:
+      tpcDS-store: tpcds_store_f32
+  tpcDS-web:
+    description: 'FCBench database: tpcDS-web'
+    archive: https://drive.usercontent.google.com/download?id=1_4RgPBsOr57wkiM9wkVXBptVTRd4CYl7&export=download&confirm=t
+    archive_size_note: 86 MB (raw file, no archive)
+    format: raw
+    kind: table
+    dtype: float32
+    shape:
+    - 1439247
+    - 15
+    fields:
+      tpcDS-web: tpcds_web_f32

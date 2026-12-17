@@ -72,7 +72,15 @@ def main(argv: list[str] | None = None) -> int:
             dp.add_argument("fields", nargs="*", help="field names (default: all)")
             dp.add_argument("--for", dest="for_experiments", type=Path, nargs="+", metavar="EXPERIMENT",
                             help="fetch every catalog field these experiment files reference")
-            dp.add_argument("--keep-archive", action="store_true")
+            dp.add_argument("--keep-archive", action="store_true",
+                            help="keep downloaded archives and stored files that fields are derived from")
+            dp.add_argument("--source", choices=("auto", "hf", "archive"), default="auto",
+                            help="auto: per-file Hugging Face mirror where the manifest has one, else the "
+                                 "provider's archive (default)")
+        if name == "list":
+            dp.add_argument("datasets", nargs="*", help="only these datasets")
+            dp.add_argument("--kind", action="append", help="only fields of this kind (repeatable)")
+            dp.add_argument("--summary", action="store_true", help="one line per dataset, no fields")
 
     args = ap.parse_args(argv)
     if args.cmd == "run":
@@ -118,9 +126,17 @@ def main(argv: list[str] | None = None) -> int:
         cat = Catalog.load(args.catalog)
         if args.data_cmd == "list":
             for ds, info in cat.datasets.items():
-                print(f"{ds}: {info['dtype']}{info['shape']}, {len(info['fields'])} fields, "
-                      f"archive {info.get('archive_size_note', '')}")
-                for e in cat.dataset_fields(ds):
+                if args.datasets and ds not in args.datasets:
+                    continue
+                entries = [e for e in cat.dataset_fields(ds) if not args.kind or e.kind in args.kind]
+                if not entries:
+                    continue
+                kinds = sorted({e.kind for e in entries})
+                print(f"{ds}: {info['dtype']}{info['shape']}, {len(entries)} fields ({', '.join(kinds)}), "
+                      f"archive {info.get('archive_size_note', '')}{', HF mirror' if info.get('hf') else ''}")
+                if args.summary:
+                    continue
+                for e in entries:
                     present = cat.path(e, args.data_root).exists()
                     rec = "sha256 recorded" if cat.expected(e.relpath) else "no checksum yet"
                     print(f"  {e.ref:<48} {'present' if present else 'missing':<8} {rec}")
@@ -132,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 ap.error("data fetch needs a dataset or --for EXPERIMENT")
             for ds, fields in wanted.items():
-                for p in cat.fetch(ds, fields or None, root=args.data_root, keep_archive=args.keep_archive):
+                for p in cat.fetch(ds, fields or None, root=args.data_root, keep_archive=args.keep_archive,
+                                   source=args.source):
                     print(p)
         else:
             res = cat.verify(root=args.data_root)

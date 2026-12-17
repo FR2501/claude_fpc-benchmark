@@ -4,9 +4,9 @@
 # report (CSV, Markdown summary, plots) per experiment.
 #
 # Usage: scripts/run-first-experiments.sh [EXPERIMENT ...]
-#   EXPERIMENT  e1, e2, e3, e4, e4x, e6, e6x, e7, e7-2d, e7x or a path to an
-#               experiment YAML (default: e4x e4 e1 e2 e3; *x use the small
-#               xarray fields). e6* run the equivalence checker
+#   EXPERIMENT  e1, e2, e3, e4, e4x, e5, e5x, e6, e6x, e7, e7-2d, e7x or a path
+#               to an experiment YAML (default: e4x e4 e1 e2 e3; *x use the
+#               small xarray fields). e6* run the equivalence checker
 #               (`fpcbench equivalence`) instead of `fpcbench run`.
 # Environment:
 #   FPCBENCH_DATA   data root                  (default: ./data)
@@ -38,6 +38,8 @@ declare -A FILES=(
   [e3]=experiments/e3-fixed-psnr.yaml
   [e4]=experiments/e4-prediction-sdrbench.yaml
   [e4x]=experiments/e4-prediction-xarray.yaml
+  [e5]=experiments/e5-interp-bsc.yaml
+  [e5x]=experiments/e5-interp-bsc-xarray.yaml
   [e6]=experiments/e6-equivalence-sdrbench.yaml
   [e6x]=experiments/e6-equivalence-xarray.yaml
   [e7]=experiments/e7-scan-order-sdrbench.yaml

@@ -1,0 +1,45 @@
+# LFZip evaluation datasets (https://github.com/shubhamchandak94/LFZip, data/evaluation_datasets,
+# commit 14b2e9f79b1d). Only the six univariate series LFZip's NLMS experiments use;
+# the repository also has the y/z columns, train/val/test splits and 'combined' multichannel arrays.
+# Checksums (lfzip.sha256) computed from that commit: .npy sources and the converted raw fields.
+catalog: lfzip
+schema_version: 1
+datasets:
+  LFZip:
+    description: The six univariate time series of the LFZip evaluation (Chandak et al., DCC 2020), also used in Richter & Schäfer (IEEE Access) next to UCR
+    base_url: https://raw.githubusercontent.com/shubhamchandak94/LFZip/14b2e9f79b1d9bc3f60d5cb69e20eb1529c709b4/data/evaluation_datasets
+    format: npy
+    kind: series
+    dtype: float32
+    note: Stored as .npy in the LFZip repository (MIT; data from the UCI repository, see each field). fetch converts each to a raw little-endian file; both checksums are pinned.
+    fields:
+      acc:
+        file: acc/Watch_accelerometer_X.npy
+        shape:
+        - 3540962
+        note: UCI Heterogeneity Activity Recognition, Watch_accelerometer.csv column x
+      gyr:
+        file: gyr/Watch_gyroscope_X.npy
+        shape:
+        - 3205431
+        note: UCI Heterogeneity Activity Recognition, Watch_gyroscope.csv column x
+      gas:
+        file: gas/HT_Sensor_dataset_0.npy
+        shape:
+        - 928991
+        note: UCI Gas sensors for home activity monitoring, column R1
+      pow:
+        file: pow/active_power.npy
+        shape:
+        - 2049280
+        note: UCI Individual household electric power consumption, Global_active_power
+      ppg:
+        file: PPG/S2_BVP.npy
+        shape:
+        - 503944
+        note: UCI WESAD, subject S2 BVP.csv
+      dna:
+        file: dna/nanopore.npy
+        shape:
+        - 1167877
+        note: Nanopore raw current signal, lambda phage, R9.4.1 pore (median/MAD normalized)

@@ -287,6 +287,11 @@ fpcbench merge all.sqlite shard-*.sqlite        # combine per-worker databases
 The runner refuses to start with uncommitted changes in this checkout;
 `--allow-dirty` runs anyway and stores the full diff.
 
+Input data come from catalogs in `datasets/` (all of SDRBench, FCBench, the LFZip
+series, Open SciVis float volumes, xarray samples): `fpcbench data list --summary`,
+`fpcbench data fetch <dataset> [fields]`. See [datasets/README.md](datasets/README.md)
+for what each contains, field kinds (grid / particle / series / ...) and checksums.
+
 ### Reusing unchanged runs (cache)
 
 Every `fpcbench run` creates a new experiment, but a run (one field x
@@ -389,10 +394,11 @@ fpcbench run exp.yaml --db r.sqlite -j 8 --pin --threads-per-worker 1
 | `fpcbench/registry.py` | `@register(kind, name, backend=...)`, spec resolution with defaults and `schema_version` |
 | `fpcbench/hashing.py` | canonical JSON (floats as `float.hex`), config/array/file hashes |
 | `fpcbench/factory.py` | presets, dotted-key overrides, `make_compressor` |
-| `fpcbench/pqe/` | types, `PQLoop`, Lorenzo, linear quantizer, traversals, bound policies, Huffman/fixed coders, zstd/zlib, `PQEPipeline`, `PQStats` hook |
+| `fpcbench/pqe/` | types, `PQLoop`, Lorenzo, SZ3-style interpolation (`interpolation.py`), linear quantizer, traversals, bound policies, Huffman/fixed coders, zstd/zlib, `PQEPipeline`, `PQStats` hook |
 | `fpcbench/backends/pressio.py` | LibPressio adapter (**stub: untested against a real build**) |
 | `fpcbench/provenance/` | `schema.sql`, `ProvenanceStore`, code/environment/build capture |
 | `fpcbench/runner.py`, `cli.py` | experiment model, runner, CLI |
+| `fpcbench/catalog.py`, `datasets/` | dataset catalogs: manifests, download (archive or per-file mirror), checksums |
 | `fpcbench/parallel.py` | worker count, thread caps, CPU pinning for parallel runs |
 
 ## Adding a component
