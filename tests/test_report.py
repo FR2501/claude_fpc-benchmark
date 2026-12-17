@@ -54,7 +54,7 @@ def test_shipped_experiments_validate(path):
     exp.resolved()  # resolves every compressor spec (LibPressio ones without LibPressio)
     names = [c.get("name") for c in exp.compressors]
     assert all(names) and len(set(names)) == len(names)
-    if not exp.report.get("series_sep"):  # one colour per series in the generic RD plot
+    if not (exp.report.get("series_sep") or exp.report.get("scan_order")):  # one colour per series in the RD plot
         from fpcbench.report import SERIES_COLORS
 
         assert len(names) <= len(SERIES_COLORS)
@@ -85,6 +85,31 @@ def test_prediction_report(tmp_path, git_repo):
     assert "## Rate-distortion" not in md
     pytest.importorskip("matplotlib")
     assert (out / "prediction_grid.png").stat().st_size > 10_000
+
+
+def test_scan_order_report(tmp_path, git_repo):
+    comps = [
+        {"name": f"{p} | {b} | {o}",
+         "pqe": {"predictor": {"type": p}, "coder": {"type": "scan", "order": o, "inner": {"type": "fixed"}},
+                 "lossless": {"type": b}}}
+        for p in ("zero", "lorenzo") for b in ("zstd", "bzip2") for o in ("c", "hilbert", "shuffle")
+    ]
+    exp = Experiment.model_validate({
+        "name": "scan", "datasets": [{"name": "s", "synthetic": "smooth", "shape": [16, 16, 16]}],
+        "error_bounds": [{"mode": "rel", "value": [1e-1, 1e-3]}], "compressors": comps,
+        "report": {"scan_order": True},
+    })
+    db = tmp_path / "s.sqlite"
+    with ProvenanceStore(db) as store:
+        run_experiment(exp, store, repo=git_repo, pip_freeze=False, log=lambda *_: None)
+    out = tmp_path / "o"
+    assert main(["report", str(db), "-e", "scan", "-o", str(out)]) == 0
+    md = (out / "summary.md").read_text()
+    assert "### Rate relative to the reference order" in md and "### Share of the context gain retained" in md
+    assert "| zero | zstd | 1.000 |" in md and "### lorenzo + bzip2: bits per value by order" in md
+    assert "## Bits per value by compressor" not in md
+    pytest.importorskip("matplotlib")
+    assert (out / "scan_order.png").stat().st_size > 10_000
 
 
 def test_passthrough_runs_are_flagged(tmp_path, git_repo):

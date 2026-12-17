@@ -4,8 +4,10 @@
 # report (CSV, Markdown summary, plots) per experiment.
 #
 # Usage: scripts/run-first-experiments.sh [EXPERIMENT ...]
-#   EXPERIMENT  e1, e2, e3, e4, e4x, e5, e5x or a path to an experiment YAML
-#               (default: e4x e4 e1 e2 e3; e4x uses the small xarray fields)
+#   EXPERIMENT  e1, e2, e3, e4, e4x, e5, e5x, e6, e6x, e7, e7-2d, e7x or a path
+#               to an experiment YAML (default: e4x e4 e1 e2 e3; *x use the
+#               small xarray fields). e6* run the equivalence checker
+#               (`fpcbench equivalence`) instead of `fpcbench run`.
 # Environment:
 #   FPCBENCH_DATA   data root                  (default: ./data)
 #   RESULTS         output directory           (default: ./results)
@@ -38,6 +40,11 @@ declare -A FILES=(
   [e4x]=experiments/e4-prediction-xarray.yaml
   [e5]=experiments/e5-interp-bsc.yaml
   [e5x]=experiments/e5-interp-bsc-xarray.yaml
+  [e6]=experiments/e6-equivalence-sdrbench.yaml
+  [e6x]=experiments/e6-equivalence-xarray.yaml
+  [e7]=experiments/e7-scan-order-sdrbench.yaml
+  [e7-2d]=experiments/e7-scan-order-sdrbench-2d.yaml
+  [e7x]=experiments/e7-scan-order-xarray.yaml
 )
 args=("$@")
 [ ${#args[@]} -eq 0 ] && args=(e4x e4 e1 e2 e3)
@@ -103,6 +110,11 @@ dirty=()
 [ "${ALLOW_DIRTY:-0}" = 1 ] && dirty=(--allow-dirty)
 for e in "${exps[@]}"; do
   name=$(python -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['name'])" "$e")
+  if [[ "$name" == e6-equivalence* ]]; then
+    step "Equivalence check $name ($e)"
+    fpcbench equivalence "$e" --out "$RESULTS/$name" "${dirty[@]}"
+    continue
+  fi
   step "Running $name ($e)"
   fpcbench run "$e" --db "$DB" --cache "${CACHE:-full}" "${dirty[@]}"
   step "Report for $name"

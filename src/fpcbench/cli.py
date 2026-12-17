@@ -1,4 +1,4 @@
-"""Command line: ``fpcbench run | report | data | merge | list``."""
+"""Command line: ``fpcbench run | report | data | merge | list | equivalence``."""
 
 from __future__ import annotations
 
@@ -45,6 +45,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="list registered components and presets")
     ex = sub.add_parser("expand", help="print an experiment with compressors_from/datasets_from inlined")
     ex.add_argument("experiment", type=Path)
+
+    eq = sub.add_parser("equivalence", help="E6: check PQE with Lorenzo against direct quantization")
+    eq.add_argument("experiment", type=Path, help="experiment YAML (datasets, error_bounds, Lorenzo arms)")
+    eq.add_argument("--out", "-o", type=Path, required=True)
+    eq.add_argument("--allow-dirty", action="store_true", help="run with uncommitted changes")
 
     rep = sub.add_parser("report", help="CSV, Markdown summary and plots for an experiment")
     rep.add_argument("db", type=Path)
@@ -152,6 +157,11 @@ def main(argv: list[str] | None = None) -> int:
             if bad:
                 print(f"{len(bad)} file(s) failed: {', '.join(bad)}")
                 return 1
+    elif args.cmd == "equivalence":
+        from fpcbench.equivalence import run as run_equivalence
+
+        for f in run_equivalence(args.experiment, args.out, allow_dirty=args.allow_dirty):
+            print(f)
     elif args.cmd == "expand":
         from fpcbench.runner import Experiment
 
