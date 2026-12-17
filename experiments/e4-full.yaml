@@ -1,0 +1,27 @@
+# E4-full: E4 (is prediction useful under a pointwise bound?) on every field of
+# the four SDRBench sets at full size, instead of seven cropped fields.
+#
+# Field selection rule: as in e1-full.yaml (all fields except the Hurricane
+# *.log10 transforms; 44 fields, nothing else filtered; constant fields are
+# refused with an error).
+#
+# Arms come from the SDRBench E4 (compressors_from): zero / Lorenzo / Lorenzo-2
+# predictors x six backends, same linear quantizer. Bounds and settings are E4's.
+# This is the heaviest experiment in the repo: 44 fields x 8 bounds x 18 arms =
+# 6336 runs on 1.5 G values in total (NYX alone is 6 x 134 M). See
+# scripts/run-full-experiments.sh for time and memory notes.
+name: e4-full
+description: E4 on all non-log10 fields of Hurricane-ISABEL, Miranda, CESM-ATM and NYX (44 fields, full size)
+datasets_from:
+  - catalog: sdrbench
+    datasets: [Hurricane-ISABEL, Miranda, CESM-ATM, NYX]
+    exclude: ["Hurricane-ISABEL/*.log10"]
+error_bounds:
+  - {mode: rel, value: [1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6]}
+repeats: 1
+timing_iterations: 1
+warmup: false
+stage_stats: true
+compressors_from: e4-prediction-sdrbench.yaml
+environment: {threads: 1}
+report: {series_sep: " | "}

@@ -11,6 +11,20 @@ reports) and each answer one question.
 | [E3](e3-fixed-psnr.yaml) | How many bits does a MaxAE quantizer waste when the real target is PSNR? | SZ3, ZFP, PQE Lorenzo | 4 fields (3 cropped); PSNR 40 to 100 dB |
 | E4 ([SDRBench](e4-prediction-sdrbench.yaml), [xarray](e4-prediction-xarray.yaml)) | Is prediction useful at all under a pointwise abs bound with a linear quantizer? | Same linear quantizer; predictor zero / Lorenzo / Lorenzo-2 × backend Huffman, Huffman+zstd, fixed-width codes + gzip / zstd / bzip2 / BSC | 7 cropped SDRBench fields, or NCEP air + ERA-Interim u, z; rel 1e-1 to 1e-6 |
 
+### All fields (E1-full, E4-full)
+
+[e1-full.yaml](e1-full.yaml) and [e4-full.yaml](e4-full.yaml) run E1 and E4
+unchanged on every field of Hurricane-ISABEL, Miranda, CESM-ATM and NYX except
+the seven Hurricane `*.log10` transforms (44 fields, full size; the rule and
+how constant fields are handled are in the header of `e1-full.yaml`). They take
+their compressors from E1 and the SDRBench E4 (`compressors_from`), so arms
+added there are run here too, and generate the field list from the catalog
+(`datasets_from`); `fpcbench expand FILE` prints the expanded experiment, which
+is also what the store records. Run them with `scripts/run-full-experiments.sh`
+(own store, `results/full-experiments.sqlite`); it lists disk (about 7 GB of
+fields), time (E1-full about 12-15 CPU hours, E4-full about 80) and memory
+notes. Plots are split into pages of 12 fields (8 for the E4 grid).
+
 ## Run them
 
 From the virtualenv that sees LibPressio (README, "Installing LibPressio with

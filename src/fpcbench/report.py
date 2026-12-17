@@ -395,6 +395,18 @@ def _plain_log(axis) -> None:
     axis.set_minor_formatter(FuncFormatter(lambda v, _: ""))
 
 
+#: fields per figure; more fields go to numbered pages (``rate_vs_bound_2.png`` ...)
+FIELDS_PER_PAGE = 12
+PREDICTION_FIELDS_PER_PAGE = 8
+
+
+def _pages(fields: list[str], n: int) -> list[tuple[str, list[str]]]:
+    """``[("", fields)]`` if they fit on one page, else ``[("_1", ...), ("_2", ...), ...]``."""
+    if len(fields) <= n:
+        return [("", fields)]
+    return [(f"_{i // n + 1}", fields[i:i + n]) for i in range(0, len(fields), n)]
+
+
 def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[Path]:
     try:
         import matplotlib
@@ -414,13 +426,14 @@ def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[P
 
     sep = hints.get("series_sep")
     if sep and bound_runs:
-        written.append(_prediction_grid(plt, bound_runs, fields, sep, out))
-    if bound_runs and not sep:
-        n = len(fields)
+        for suffix, page in _pages(fields, PREDICTION_FIELDS_PER_PAGE):
+            written.append(_prediction_grid(plt, bound_runs, page, sep, out, f"prediction_grid{suffix}.png"))
+    for suffix, page in (_pages(fields, FIELDS_PER_PAGE) if bound_runs and not sep else []):
+        n = len(page)
         cols = min(3, n)
         nrows = math.ceil(n / cols)
         fig, axes = plt.subplots(nrows, cols, figsize=(4.6 * cols, 3.6 * nrows), squeeze=False)
-        for ax, f in zip(axes.flat, fields):
+        for ax, f in zip(axes.flat, page):
             for c in order:
                 pts = sorted((r["size:bit_rate"], r["error:psnr"]) for r in bound_runs
                              if r["field"] == f and r["compressor"] == c and math.isfinite(r["error:psnr"]))
@@ -435,7 +448,7 @@ def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[P
         fig.legend(handles, labels, loc="lower center", ncol=min(4, len(labels)), frameon=False)
         fig.suptitle("Rate-distortion (higher and further left is better)", color=TEXT, x=0.01, ha="left")
         fig.tight_layout(rect=(0, 0.06 + 0.02 * (len(labels) > 4), 1, 0.96))
-        p = out / "rate_distortion.png"
+        p = out / f"rate_distortion{suffix}.png"
         fig.savefig(p, dpi=150, facecolor="white")
         plt.close(fig)
         written.append(p)
@@ -473,7 +486,8 @@ def plot(runs: list[dict[str, Any]], out: Path, hints: dict[str, Any]) -> list[P
         written.append(p)
 
     if bound_runs and not sep:
-        written += _bound_plots(plt, runs, fields, order, color, hints.get("reference"), out)
+        for suffix, page in _pages(fields, FIELDS_PER_PAGE):
+            written += _bound_plots(plt, runs, page, order, color, hints.get("reference"), out, suffix)
 
     target_runs = [r for r in ok if "/" in r["eb_mode"]]
     if target_runs:
@@ -525,7 +539,8 @@ _MARK_STYLE = {
 _MARK_LABEL = {"violated": "bound violated (not a valid point)", "passthrough": "stored raw (not a valid point)"}
 
 
-def _bound_plots(plt, runs, fields, order, color, reference: str | None, out: Path) -> list[Path]:
+def _bound_plots(plt, runs, fields, order, color, reference: str | None, out: Path,
+                 suffix: str = "") -> list[Path]:
     """Rate against the requested bound, and size relative to a reference compressor.
 
     PSNR-vs-rate hides whether a compressor uses its max-error budget; at a fixed pointwise
@@ -582,7 +597,7 @@ def _bound_plots(plt, runs, fields, order, color, reference: str | None, out: Pa
     present = [c for c in order if any(r["compressor"] == c for r in sweep)]
     handles = [Line2D([], [], color=color[c], linewidth=2, marker="o", markersize=4, label=c) for c in present]
     finish(fig, axes, handles + mark_handles(seen), "Rate at each requested max-error bound (lower is better)",
-           "rate_vs_bound.png")
+           f"rate_vs_bound{suffix}.png")
 
     # 2) compressed size relative to the reference compressor at the same bound
     if reference and any(r["compressor"] == reference for r in sweep):
@@ -616,11 +631,11 @@ def _bound_plots(plt, runs, fields, order, color, reference: str | None, out: Pa
                    for c in present if c != reference]
         finish(fig, axes, handles + mark_handles(seen),
                f"Compressed size relative to {reference} at the same bound (below 1 = smaller than {reference})",
-               "size_vs_reference.png")
+               f"size_vs_reference{suffix}.png")
     return written
 
 
-def _prediction_grid(plt, runs, fields, sep, out: Path) -> Path:
+def _prediction_grid(plt, runs, fields, sep, out: Path, name: str = "prediction_grid.png") -> Path:
     """Rows: fields. Columns: one per backend, then the order-0 code entropy.
     Lines: one per predictor. x: requested bound, loose (left) to tight (right)."""
     series, panels = _split(runs, sep)
@@ -652,7 +667,7 @@ def _prediction_grid(plt, runs, fields, sep, out: Path) -> Path:
     fig.suptitle("Bits per value vs. bound (loose left, tight right): same quantizer, by predictor",
                  color=TEXT, x=0.01, ha="left")
     fig.tight_layout(rect=(0, 0.04, 1, 0.97))
-    p = out / "prediction_grid.png"
+    p = out / name
     fig.savefig(p, dpi=130, facecolor="white")
     plt.close(fig)
     return p
