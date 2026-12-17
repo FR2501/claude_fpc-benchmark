@@ -1,0 +1,33 @@
+# E1-full: E1 (rate-distortion baseline) on every field of the four SDRBench
+# sets in the catalog, instead of E1's hand-picked ten.
+#
+# Field selection rule (applies to E4-full too):
+#   all fields of Hurricane-ISABEL, Miranda, CESM-ATM and NYX in
+#   datasets/sdrbench.yaml, at full size, except the seven Hurricane *.log10
+#   fields. Those are log10 transforms of other Hurricane fields that SDRBench
+#   ships as a convenience; a pointwise bound on log10(x) is a pointwise
+#   relative bound on x, a different error model from the abs/rel bounds swept
+#   here. -> 13 + 7 + 18 + 6 = 44 fields.
+#   No other filtering: zero-heavy fields (QGRAUP, QSNOW, PRECIP, ...) and the
+#   heavy-tailed NYX densities stay in, because skipping hard fields would bias
+#   the comparison. A field with value range 0 would make every rel bound 0; the
+#   runner refuses such runs with a "constant field" error, which the report
+#   lists, rather than silently running them lossless. Values are not checked
+#   for fill values (e.g. 1e35); a fill value would show up as a huge value
+#   range and a near-zero rate in the report.
+#
+# Compressors come from E1 itself (compressors_from), so arms added to E1 are
+# run here too. Bounds and settings are E1's.
+name: e1-full
+description: E1 on all non-log10 fields of Hurricane-ISABEL, Miranda, CESM-ATM and NYX (44 fields)
+datasets_from:
+  - catalog: sdrbench
+    datasets: [Hurricane-ISABEL, Miranda, CESM-ATM, NYX]
+    exclude: ["Hurricane-ISABEL/*.log10"]
+error_bounds:
+  - {mode: rel, value: [1.0e-1, 3.0e-2, 1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6]}
+repeats: 1
+timing_iterations: 1
+compressors_from: e1-rd-baseline.yaml
+environment: {threads: 1}
+report: {reference: sz3}

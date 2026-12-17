@@ -50,7 +50,7 @@ def test_report_outputs(tmp_path, git_repo):
 
 @pytest.mark.parametrize("path", sorted((REPO / "experiments").glob("*.yaml")), ids=lambda p: p.name)
 def test_shipped_experiments_validate(path):
-    exp = Experiment.from_yaml(path.read_text())
+    exp, _ = Experiment.from_file(path)
     exp.resolved()  # resolves every compressor spec (LibPressio ones without LibPressio)
     names = [c.get("name") for c in exp.compressors]
     assert all(names) and len(set(names)) == len(names)
@@ -176,3 +176,11 @@ report: {reference: ref}
     out2 = tmp_path / "out2"
     assert main(["report", str(db), "-e", "bnd", "-o", str(out2), "--reference", "a"]) == 0
     assert (out2 / "size_vs_reference.png").exists()
+
+
+def test_pages():
+    from fpcbench.report import _pages
+
+    assert _pages(list("abc"), 12) == [("", list("abc"))]
+    pages = _pages([str(i) for i in range(44)], 12)
+    assert [s for s, _ in pages] == ["_1", "_2", "_3", "_4"] and sum(len(p) for _, p in pages) == 44

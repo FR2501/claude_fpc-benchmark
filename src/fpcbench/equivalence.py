@@ -170,7 +170,7 @@ def run(experiment_yaml: Path, out: Path, *, allow_dirty: bool = False, log=prin
     from fpcbench.provenance import capture_code_version
     from fpcbench.runner import Experiment
 
-    exp = Experiment.from_yaml(experiment_yaml.read_text())
+    exp, _ = Experiment.from_file(experiment_yaml)
     code = capture_code_version(allow_dirty=allow_dirty)
     arms = arms_from_experiment(exp.compressors)
     bins = 2**24

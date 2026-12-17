@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("shards", type=Path, nargs="+")
 
     sub.add_parser("list", help="list registered components and presets")
+    ex = sub.add_parser("expand", help="print an experiment with compressors_from/datasets_from inlined")
+    ex.add_argument("experiment", type=Path)
 
     eq = sub.add_parser("equivalence", help="E6: check PQE with Lorenzo against direct quantization")
     eq.add_argument("experiment", type=Path, help="experiment YAML (datasets, error_bounds, Lorenzo arms)")
@@ -89,8 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         from fpcbench.provenance import ProvenanceStore
         from fpcbench.runner import Experiment, run_experiment
 
-        text = args.experiment.read_text()
-        exp = Experiment.from_yaml(text)
+        exp, text = Experiment.from_file(args.experiment)
         execution = Execution(workers=jobs, threads_per_worker=threads, pin=args.pin, mem_limit=args.mem_limit,
                               max_runs_per_worker=args.max_runs_per_worker)
         with ProvenanceStore(args.db) as store:
@@ -144,6 +145,12 @@ def main(argv: list[str] | None = None) -> int:
 
         for f in run_equivalence(args.experiment, args.out, allow_dirty=args.allow_dirty):
             print(f)
+    elif args.cmd == "expand":
+        from fpcbench.runner import Experiment
+
+        exp, text = Experiment.from_file(args.experiment)
+        exp.resolved()  # validates every compressor spec
+        print(text, end="")
     elif args.cmd == "list":
         from fpcbench import registry
         from fpcbench.factory import PQE_PRESETS
@@ -159,9 +166,14 @@ def refs_in_experiments(paths: list[Path], catalog: str) -> dict[str, list[str]]
     (read as plain YAML, so this works before the data exists)."""
     import yaml
 
+    from fpcbench.runner import expand_spec
+
     out: dict[str, list[str]] = {}
     for p in paths:
-        for d in (yaml.safe_load(p.read_text()) or {}).get("datasets", []):
+        doc = yaml.safe_load(p.read_text()) or {}
+        if "datasets_from" in doc or "compressors_from" in doc:
+            doc = expand_spec(p)
+        for d in doc.get("datasets", []):
             ref = d.get("ref") if isinstance(d, dict) else None
             if not ref or not ref.startswith(catalog + ":"):
                 continue

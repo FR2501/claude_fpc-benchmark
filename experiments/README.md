@@ -13,6 +13,20 @@ reports) and each answer one question.
 | E6 ([SDRBench](e6-equivalence-sdrbench.yaml), [xarray](e6-equivalence-xarray.yaml)) | Does PQE with Lorenzo reconstruct exactly what direct quantization does, with codes = integer Lorenzo difference of the direct codes (Theorem 1)? Where not, why? | The framework's own PQ loop: zero vs. Lorenzo-1/-2, linear quantizer 2^24 bins, run by `fpcbench equivalence` | E4 fields, or xarray + synthetic float32/float64; rel 1e-1 to 1e-6 |
 | E7 ([SDRBench 3D](e7-scan-order-sdrbench.yaml), [2D](e7-scan-order-sdrbench-2d.yaml), [xarray](e7-scan-order-xarray.yaml)) | How much of BSC's gain over order-0 entropy comes from the scan order of the codes? | Same codes (zero / Lorenzo-1) serialized in C order, every other axis order, Morton, Hilbert, a fixed shuffle; into BSC, bzip2, zstd (Huffman as invariance check) | E4 fields (split by dimension), or xarray + synthetic; rel 1e-1 to 1e-5 |
 
+### All fields (E1-full, E4-full)
+
+[e1-full.yaml](e1-full.yaml) and [e4-full.yaml](e4-full.yaml) run E1 and E4
+unchanged on every field of Hurricane-ISABEL, Miranda, CESM-ATM and NYX except
+the seven Hurricane `*.log10` transforms (44 fields, full size; the rule and
+how constant fields are handled are in the header of `e1-full.yaml`). They take
+their compressors from E1 and the SDRBench E4 (`compressors_from`), so arms
+added there are run here too, and generate the field list from the catalog
+(`datasets_from`); `fpcbench expand FILE` prints the expanded experiment, which
+is also what the store records. Run them with `scripts/run-full-experiments.sh`
+(own store, `results/full-experiments.sqlite`); it lists disk (about 7 GB of
+fields), time (E1-full about 12-15 CPU hours, E4-full about 80) and memory
+notes. Plots are split into pages of 12 fields (8 for the E4 grid).
+
 ## Run them
 
 From the virtualenv that sees LibPressio (README, "Installing LibPressio with

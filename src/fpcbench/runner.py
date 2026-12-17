@@ -106,6 +106,56 @@ class EnvironmentSettings(BaseModel):
     threads: int | None = None
 
 
+def expand_spec(path: Path, _seen: tuple[Path, ...] = ()) -> dict[str, Any]:
+    """Experiment YAML with two conveniences resolved (paths relative to the file):
+
+    ``compressors_from: other.yaml``
+        use the ``compressors`` of another experiment file (itself expanded), so a
+        variant (e.g. all fields instead of a hand-picked set) keeps the same arms
+        when arms are added to the original. Not combinable with ``compressors``.
+    ``datasets_from: [{catalog, datasets, exclude}]``
+        append a ``ref`` for every field of the listed catalog datasets (``all`` for
+        every dataset), in manifest order, minus fields matching an ``exclude`` glob
+        on ``Dataset/field`` (e.g. ``"Hurricane-ISABEL/*.log10"``).
+    """
+    import fnmatch
+
+    from fpcbench.catalog import Catalog
+
+    path = Path(path).resolve()
+    if path in _seen:
+        raise ValueError(f"compressors_from cycle: {' -> '.join(str(p) for p in (*_seen, path))}")
+    doc = dict(yaml.safe_load(path.read_text()) or {})
+    src = doc.pop("compressors_from", None)
+    if src is not None:
+        if "compressors" in doc:
+            raise ValueError(f"{path.name}: give either compressors or compressors_from, not both")
+        doc["compressors"] = expand_spec(path.parent / src, (*_seen, path))["compressors"]
+    gens = doc.pop("datasets_from", None) or []
+    if isinstance(gens, dict):
+        gens = [gens]
+    datasets = list(doc.get("datasets") or [])
+    for g in gens:
+        unknown = set(g) - {"catalog", "datasets", "exclude", "subset"}
+        if unknown:
+            raise ValueError(f"datasets_from: unknown keys {sorted(unknown)}")
+        cat = Catalog.load(g["catalog"])
+        names = list(cat.datasets) if g.get("datasets", "all") == "all" else list(g["datasets"])
+        excl = list(g.get("exclude") or [])
+        for ds in names:
+            for e in cat.dataset_fields(ds):
+                key = f"{ds}/{e.name}"
+                if any(fnmatch.fnmatchcase(key, pat) for pat in excl):
+                    continue
+                entry: dict[str, Any] = {"ref": f"{cat.name}:{key}"}
+                if g.get("subset"):
+                    entry["subset"] = g["subset"]
+                if entry not in datasets:
+                    datasets.append(entry)
+    doc["datasets"] = datasets
+    return doc
+
+
 class Experiment(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -129,6 +179,22 @@ class Experiment(BaseModel):
     @classmethod
     def from_yaml(cls, text: str) -> "Experiment":
         return cls.model_validate(yaml.safe_load(text))
+
+    @classmethod
+    def from_file(cls, path: Path) -> tuple["Experiment", str]:
+        """Load an experiment file, expanding ``compressors_from`` and ``datasets_from``.
+
+        Returns the experiment and the expanded YAML. Store the expanded text as the
+        spec, so the record does not depend on the other files staying the same.
+        """
+        text = Path(path).read_text()
+        doc = yaml.safe_load(text) or {}
+        if not any(k in doc for k in ("compressors_from", "datasets_from")):
+            return cls.from_yaml(text), text
+        expanded = expand_spec(Path(path))
+        out = (f"# Expanded from {Path(path).name}; compressors_from and datasets_from are inlined.\n"
+               + yaml.safe_dump(expanded, sort_keys=False, width=120))
+        return cls.model_validate(expanded), out
 
     def resolved(self) -> dict[str, Any]:
         """Hashable form: compressor specs resolved to full configs. Environment
@@ -284,6 +350,9 @@ def _execute(task: _Task, x: np.ndarray, comp, stats_comp, ctx: _Context,
     eb, ts, eb_value, vrange = task.eb, task.ts, task.eb_value, task.vrange
     try:
         extra: dict[str, Any] = {"info:compressor": comp.name}
+        if ts is None and eb.mode == "rel" and not vrange:
+            raise ValueError("constant field (value range 0): a value-range-relative bound is 0, "
+                             "so the run is not lossy; excluded by design")
         if ts is None:
             eb_abs = eb.value if eb.mode == "pw_rel" else eb.to_abs(value_range=vrange)
             passed = eb if eb.mode == "pw_rel" else ErrorBound("abs", eb_abs)
