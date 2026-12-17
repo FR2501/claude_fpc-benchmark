@@ -34,6 +34,17 @@ PQE_PRESETS: dict[str, dict[str, Any]] = {
         "coder": {"type": "huffman"},
         "lossless": {"type": "none"},
     },
+    # SZ3 interpolation-only (ALGO_INTERP, v3.4 defaults: cubic, direction 0, anchors
+    # 32/128/4096, level-wise bound alpha 1.25 beta 2), computed in the field's dtype
+    # as SZ3 does (same codes as SZ3), codes in visiting order, Huffman + zstd.
+    "pqe/interp-sz3-huffman-zstd": {
+        "predictor": {"type": "interp", "method": "cubic", "precision": "field"},
+        "quantizer": {"type": "linear", "bins": 65536},
+        "traversal": {"type": "interpolation", "code_order": "traversal"},
+        "bound_policy": {"type": "interp_levelwise", "alpha": 1.25, "beta": 2.0},
+        "coder": {"type": "huffman"},
+        "lossless": {"type": "zstd", "level": 3},
+    },
     # No entropy coder: fixed-width codes straight into zstd
     "pqe/lorenzo-linear-zstd": {
         "predictor": {"type": "lorenzo", "order": 1},

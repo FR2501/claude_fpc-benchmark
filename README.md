@@ -394,7 +394,7 @@ fpcbench run exp.yaml --db r.sqlite -j 8 --pin --threads-per-worker 1
 | `fpcbench/registry.py` | `@register(kind, name, backend=...)`, spec resolution with defaults and `schema_version` |
 | `fpcbench/hashing.py` | canonical JSON (floats as `float.hex`), config/array/file hashes |
 | `fpcbench/factory.py` | presets, dotted-key overrides, `make_compressor` |
-| `fpcbench/pqe/` | types, `PQLoop`, Lorenzo, linear quantizer, traversals, bound policies, Huffman/fixed coders, zstd/zlib, `PQEPipeline`, `PQStats` hook |
+| `fpcbench/pqe/` | types, `PQLoop`, Lorenzo, SZ3-style interpolation (`interpolation.py`), linear quantizer, traversals, bound policies, Huffman/fixed coders, zstd/zlib, `PQEPipeline`, `PQStats` hook |
 | `fpcbench/backends/pressio.py` | LibPressio adapter (**stub: untested against a real build**) |
 | `fpcbench/provenance/` | `schema.sql`, `ProvenanceStore`, code/environment/build capture |
 | `fpcbench/runner.py`, `cli.py` | experiment model, runner, CLI |

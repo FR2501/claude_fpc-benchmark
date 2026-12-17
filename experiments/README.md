@@ -10,6 +10,7 @@ reports) and each answer one question.
 | [E2](e2-pqe-vs-sz3-lorenzo.yaml) | Does the native PQE pipeline reproduce SZ3 when both run the same algorithm? | SZ3 restricted to Lorenzo (no regression, no interpolation) vs. the same PQE preset | 7 fields; rel 1e-2 to 1e-5 |
 | [E3](e3-fixed-psnr.yaml) | How many bits does a MaxAE quantizer waste when the real target is PSNR? | SZ3, ZFP, PQE Lorenzo | 4 fields (3 cropped); PSNR 40 to 100 dB |
 | E4 ([SDRBench](e4-prediction-sdrbench.yaml), [xarray](e4-prediction-xarray.yaml)) | Is prediction useful at all under a pointwise abs bound with a linear quantizer? | Same linear quantizer; predictor zero / Lorenzo / Lorenzo-2 × backend Huffman, Huffman+zstd, fixed-width codes + gzip / zstd / bzip2 / BSC | 7 cropped SDRBench fields, or NCEP air + ERA-Interim u, z; rel 1e-1 to 1e-6 |
+| E5 ([SDRBench](e5-interp-bsc.yaml), [xarray](e5-interp-bsc-xarray.yaml)) | Does SZ3's predictor (multilevel cubic interpolation, level-wise bounds) plus BSC beat SZ3 at every bound? | SZ3, QoZ, SZ3 interpolation-only; native interpolation into Huffman+zstd (reproduces SZ3) and into BSC (visiting / raster order, with / without level-wise bounds); Lorenzo into BSC | E1's 10 full-size fields (or NCEP air + ERA-Interim u, z); rel 1e-1 to 1e-6 |
 
 ### All fields (E1-full, E4-full)
 
@@ -32,6 +33,7 @@ Spack"), with `pip install -e '.[plot]'`:
 
 ```bash
 scripts/run-first-experiments.sh            # e4x e4 e1 e2 e3; or name some: e4x e2
+scripts/run-first-experiments.sh e1 e5      # E5 after E1: SZ3, QoZ and Lorenzo+BSC runs are reused
 ```
 
 `e4x` needs no SDRBench download: it uses two small netCDF files from the
@@ -150,6 +152,34 @@ The xarray fields are int16-packed in the source file (air on a 0.01 K grid,
 u on a ~0.0016 m/s grid), so the tightest bounds approach lossless coding of
 that grid. Results from this sandbox (no SDRBench access) are in
 [`results/e4-prediction-xarray/`](results/e4-prediction-xarray/).
+
+**E5** Same tables and plots as E1, with SZ3 as the reference
+(`size_vs_reference.png`) and two checks:
+
+- *Is the native predictor SZ3's?* `candidate_vs_baseline.png` compares
+  `interp | huffman+zstd` (preset `pqe/interp-sz3-huffman-zstd`) with
+  `sz3-interp` (SZ3 v3.x `ALGO_INTERP`: cubic, direction 0, anchors and
+  alpha/beta at SZ3's defaults). The native pipeline predicts in float32 as
+  SZ3 does, and its reconstruction is bit-identical to SZ3 v3.4.0 on synthetic
+  and xarray fields (`scripts/compare-interp-sz3.py --precision field`, run
+  against a CMake build of SZ3), so the size ratio (0.8 to 1.1 there) is only
+  Huffman and container differences. A PSNR difference other than 0 would mean
+  the LibPressio build runs a different SZ3 version; the build record of each
+  run names it.
+- *Does BSC help a strong predictor?* `interp | fixed+bsc` sends the very same
+  codes as 32-bit words to BSC instead of Huffman + zstd. Against `sz3` (the
+  full, tuned SZ3) this is the headline: below 1 in `size_vs_reference.png`
+  means interpolation + BSC wins. `interp raster` (codes in raster instead of
+  visiting order) and `interp uniform` (no level-wise bounds) are ablations;
+  `lorenzo | fixed+bsc` is E1's best arm at tight bounds.
+
+The predictor, its traversal and the level-wise bound policy are separate
+components (`interp`, `interpolation`, `interp_levelwise` in
+`fpcbench/pqe/interpolation.py`); their docstrings list every difference from
+SZ3. On the xarray fields in this sandbox, `interp | fixed+bsc` was below the
+SZ3 v3.4.0 command-line tool (default algorithm, with its tuning) in 19 of 24
+rows, by up to 2.3x on ERA-Interim z, and above it at rel 0.1 and rel <= 1e-4
+on NCEP air ([`results/e5-interp-bsc-xarray/`](results/e5-interp-bsc-xarray/)).
 
 ## Provenance
 

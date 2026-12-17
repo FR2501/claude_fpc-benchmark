@@ -19,9 +19,6 @@ from fpcbench.pqe.state import NullStateCodec, StateCodec
 from fpcbench.pqe.traversal import Traversal
 from fpcbench.pqe.types import OUTLIER, Bound, Field, QuantCodes, Stage, StageContext, Wave
 
-#: Every dimension of the probe shape used to validate stencil vs. traversal.
-_PROBE_EXTENT = 6
-
 
 class LoopHook(Protocol):
     """Observes the encoder loop under real closed-loop conditions (substage benchmarking)."""
@@ -72,13 +69,32 @@ class PQLoop(Stage[Field, QuantCodes]):
                     f"predictor {type(self.predictor).__name__} reads offset {off}, which "
                     f"traversal {type(self.traversal).__name__} has not reconstructed yet"
                 )
+        self._probe_reads(shape)
+
+    def _probe_reads(self, shape: tuple[int, ...]) -> None:
+        """Run predictor and traversal on a field whose not yet reconstructed
+        points are NaN: a NaN prediction means a read ahead of the traversal.
+        Covers predictors whose reads depend on the wave (no fixed stencil)."""
+        stencil = self.predictor.stencil(len(shape))
+        recon = PaddedBuffer.for_stencil(shape, np.dtype(np.float64), stencil)
+        recon.interior[...] = np.nan
+        state = self.predictor.fit(np.zeros(shape), 1.0)
+        for i, wave in enumerate(self.traversal.waves(shape)):
+            pred = self.predictor.predict(recon, wave, state)
+            if np.any(np.isnan(pred)):
+                raise ValueError(
+                    f"predictor {type(self.predictor).__name__} reads points that traversal "
+                    f"{type(self.traversal).__name__} has not reconstructed yet (wave {i}, level {wave.level})"
+                )
+            recon.scatter(wave.idx, 0.0)
 
     def _check(self, shape: tuple[int, ...]) -> None:
         nd = len(shape)
         if self.debug:
             self.validate_stencil(shape)
         elif nd not in self._validated_ndims:
-            self.validate_stencil(tuple(min(n, _PROBE_EXTENT) for n in shape))
+            ext = self.traversal.probe_extent(nd)
+            self.validate_stencil(tuple(min(n, ext) for n in shape))
             self._validated_ndims.add(nd)
 
     @staticmethod
@@ -123,6 +139,9 @@ class PQLoop(Stage[Field, QuantCodes]):
         #: Encoder-side reconstruction (what the decoder will produce), for fast probing.
         self.last_reconstruction = recon.interior.copy()
         outliers = np.ascontiguousarray(data[codes == OUTLIER])
+        order = self.traversal.stream_order(shape)
+        if order is not None:
+            codes = codes.ravel()[order].reshape(shape)
         side = dict(x.side_info)
         side["predictor_state"] = state_bytes
         return QuantCodes(codes=codes, outliers=outliers, side_info=side)
@@ -132,6 +151,11 @@ class PQLoop(Stage[Field, QuantCodes]):
         dtype = np.dtype(ctx.dtype)
         recon = PaddedBuffer.for_stencil(shape, dtype, self.predictor.stencil(len(shape)))
         state = self.state_codec.decode(q.side_info.get("predictor_state", b""))
+        order = self.traversal.stream_order(shape)
+        if order is not None:
+            raster = np.empty(q.codes.size, dtype=q.codes.dtype)
+            raster[order] = q.codes.ravel()
+            q = QuantCodes(codes=raster.reshape(shape), outliers=q.outliers, side_info=q.side_info)
         is_out = q.codes == OUTLIER
         # Outliers are known up front: fill them before the traversal.
         full = np.zeros(shape, dtype=dtype)
